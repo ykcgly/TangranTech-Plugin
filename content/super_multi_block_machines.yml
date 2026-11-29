@@ -459,7 +459,7 @@ TR_CZJT:
       core: true
   recipes:
     TR_CZJT_RECIPE:
-      seconds: 16
+      seconds: 32
       input:
         1:
           material_type: slimefun

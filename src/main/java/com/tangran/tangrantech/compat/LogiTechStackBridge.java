@@ -241,7 +241,7 @@ public final class LogiTechStackBridge {
         }
         ItemStack[] out = r.getOutput();
         if (out == null || out.length == 0) return false;
-        if (r.isChooseOne()) return false;
+        if (r.isChooseOne() || r.pickCount() > 0) return false;
         for (int i = 0; i < out.length; i++) {
             if (r.outputChance(i) < 100) return false;
         }

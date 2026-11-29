@@ -21,25 +21,6 @@ Tr_fssm:
     material_type: mc
     material: jigsaw
   recipe_type: NULL
-Tr_洞天福地:
-  lateInit: false
-  item_group: Tr_cdtl
-  item:
-    material_type: skull_hash
-    material: eyJ0ZXh0dXJlcyI6eyJTS0lOIjp7InVybCI6Imh0dHA6Ly90ZXh0dXJlcy5taW5lY3JhZnQubmV0L3RleHR1cmUvNDUyOGVkNDU4MDI0MDBmNDY1YjVjNGUzYTZiN2E5ZjJiNmE1YjNkNDc4YjZmZDg0OTI1Y2M1ZDk4ODM5MWM3ZCJ9fX0=
-  recipe_type: NULL
-Tr_福地生珍:
-  lateInit: false
-  item_group: Tr_cdtl
-  item:
-    material_type: skull_hash
-    material: eyJ0ZXh0dXJlcyI6eyJTS0lOIjp7InVybCI6Imh0dHA6Ly90ZXh0dXJlcy5taW5lY3JhZnQubmV0L3RleHR1cmUvNzczYjM1NWM5MWJjYzQyMjA4OWQwM2Y1NDY5ODdlMWE3MWVlNzc1OWY0YzdkNTdlZDU5ODgyY2U4YmM2MTM3NCJ9fX0=
-Tr_灵圃:
-  lateInit: false
-  item_group: Tr_cdtl
-  item:
-    material_type: skull_hash
-    material: eyJ0ZXh0dXJlcyI6eyJTS0lOIjp7InVybCI6Imh0dHA6Ly90ZXh0dXJlcy5taW5lY3JhZnQubmV0L3RleHR1cmUvMTg0NzEyZWNiZjFjNmNlOWRlMTIzMGJmYTA1ODMxYWEzYzVkMGVlOWQxYmE1OWRlZWY3YTMxY2FmZDdkOGVmMyJ9fX0=
 Tr_rz1:  
   item_group: Tr_rz
   item:
@@ -298,20 +279,6 @@ Tr_sugar:
     material: SUGAR
   recipe_type: TR_JCWZ_RECIPE_TYPE
   script: 糖精获取
-Tr_zwf:
-  # 修正：原来写的是 Tr_jcwzhq —— 那是 groups.yml 里的一个「按钮」（type: button），
-  # Slimefun 的按钮属于 FlexItemGroup，不允许往里 add 物品，于是启动期抛
-  # "You cannot add items to a FlexItemGroup!" 并跳过注册。
-  # 它是菜单占位用的空格玻璃板，归到「初章材料」组。
-  item_group: Tr_czcl
-  item:
-    name: ' '
-    lore:
-    material_type: mc
-    material: glass_pane
-    amount: 1
-  placeable: false
-  recipe_type: NULL
 Tr_Tj:
   placeable: false
   lateInit: false

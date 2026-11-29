@@ -31,3 +31,5 @@ Desktop.ini
 # 运行期产物（测试服日志等）
 run/
 *.log
+# Visual Studio / WorkBuddy（本机额外产物）
+.vs/

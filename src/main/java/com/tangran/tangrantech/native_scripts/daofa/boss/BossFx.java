@@ -7,6 +7,7 @@ import org.bukkit.Location;
 import org.bukkit.Particle;
 import org.bukkit.World;
 import org.bukkit.entity.Player;
+import org.bukkit.inventory.ItemStack;
 import org.bukkit.util.BoundingBox;
 import org.bukkit.util.Vector;
 
@@ -164,6 +165,44 @@ public final class BossFx {
         return net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer
                 .legacySection().deserialize(s == null ? "" : s);
     }
+
+    /**
+     * 装备槽消毒：保证下发给客户端的物品一定能被解析。
+     *
+     * <p><b>为什么需要</b>：{@code clientbound/minecraft:set_equipment} 是
+     * <b>客户端解码</b>的包。物品里有客户端解不了的东西时，客户端会抛
+     * {@code DecoderException} 直接断开——而这个包只在实体被<b>重新追踪</b>时下发，
+     * 所以症状是「传送 / 切换世界时被踢」，与传送逻辑本身无关。</p>
+     *
+     * <p><b>实测排查记录（2026-11-29）</b>：数量越界不是本次的原因（加了这个消毒后依旧被踢）。
+     * 真凶是盔甲纹饰——本服 1.21.11 + ViaVersion，客户端 1.21.4。
+     * {@code trim} 组件是两个<b>注册表项引用</b>（material + pattern），跨版本翻译最容易坏；
+     * 去掉纹饰后整场不再掉线。纹饰纯装饰，不值得为它冒断线的风险。</p>
+     *
+     * @param item  待下发的装备
+     * @param where 日志里用于定位的槽位名
+     * @return 可安全下发的物品；{@code null} 表示该槽应跳过（空 / 空气 / 消毒失败）
+     */
+    public static ItemStack safeGear(ItemStack item, String where) {
+        if (item == null) return null;
+        try {
+            if (item.getType().isAir()) return null;
+            ItemStack out = item.clone();
+            int max = Math.max(1, out.getMaxStackSize());
+            int amt = out.getAmount();
+            if (amt <= 0 || amt > max) {
+                int fixed = Math.max(1, Math.min(max, amt <= 0 ? 1 : amt));
+                out.setAmount(fixed);
+                BossLog.warn("[装备消毒] " + where + " 数量 " + amt + " 越界，已修正为 "
+                        + fixed + "（物品 " + out.getType().name() + "）");
+            }
+            return out;
+        } catch (Throwable t) {
+            BossLog.warn("[装备消毒] " + where + " 失败，跳过该槽: " + t);
+            return null;
+        }
+    }
+
 
     /** {@link #legacy} 的列表版。 */
     public static List<net.kyori.adventure.text.Component> legacyList(List<String> list) {

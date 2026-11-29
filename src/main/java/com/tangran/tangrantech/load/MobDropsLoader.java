@@ -1,6 +1,7 @@
 package com.tangran.tangrantech.load;
 
 import com.tangran.tangrantech.TT;
+import com.tangran.tangrantech.util.Colors;
 import io.github.thebusybiscuit.slimefun4.api.items.ItemGroup;
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItemStack;
@@ -41,7 +42,8 @@ public final class MobDropsLoader {
                 // 原先 1 个元素的数组 → 中心槽 null → 加载期 NPE。
                 ItemStack[] recipe = new ItemStack[9];
                 RecipeType type = RecipeType.MOB_DROP;
-                ItemStack center = namedEgg(s.getString("entity"));
+                int chance = s.getInt("chance", 100);
+                ItemStack center = namedEgg(s.getString("entity"), chance);
                 if (center != null) {
                     recipe[4] = center;
                 } else {
@@ -54,7 +56,6 @@ public final class MobDropsLoader {
                 item.register(TT.plugin);
                 registeredIds.add(id);
                 String entity = s.getString("entity");
-                int chance = s.getInt("chance", 100);
                 if (entity != null && !entity.isEmpty()) {
                     com.tangran.tangrantech.behavior.MobDrops.add(entity, id, chance);
                 }
@@ -106,10 +107,14 @@ public final class MobDropsLoader {
      * 返回 null 由调用方退回 {@link RecipeType#NULL}，掉落仍由 behavior.MobDrops 驱动，
      * 只是向导里不显示 MOB_DROP 配方。</p>
      *
+     * <p>蛋的 lore 由 {@code chance} 生成「击杀后有 N% 概率掉落」，
+     * 改掉率时只需改 yml 的 {@code chance}，这里不必跟着改。</p>
+     *
+     * @param chance yml 里的掉率（0-100），仅用于蛋的 lore 展示
      * @return recipe[4] 应放的物品；实体名不可解析或原版没有对应刷怪蛋时返回 null
      *         （调用方退回 NULL 配方类型）
      */
-    private static ItemStack namedEgg(String entity) {
+    private static ItemStack namedEgg(String entity, int chance) {
         String name = (entity == null) ? "" : entity.trim().toUpperCase(java.util.Locale.ROOT);
         org.bukkit.entity.EntityType type;
         try {
@@ -128,6 +133,10 @@ public final class MobDropsLoader {
         org.bukkit.inventory.meta.ItemMeta meta = it.getItemMeta();
         if (meta != null) {
             meta.setDisplayName(name);
+            // 指南里这张配方是「中间刷怪蛋 + 周围空白」，蛋的 lore 用来交代掉率。
+            // 数字取自 yml 的 chance，与 behavior.MobDrops 实际用的值同源。
+            meta.setLore(Colors.c(java.util.List.of(
+                    "&f击杀后有 &6" + chance + "% &f概率掉落")));
             it.setItemMeta(meta);
         }
         return it;

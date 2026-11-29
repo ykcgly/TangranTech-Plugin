@@ -5,12 +5,16 @@ import com.tangran.tangrantech.machines.TTSuperMultiBlockMachine;
 import com.tangran.tangrantech.native_scripts.NativeLifecycleScript;
 import com.tangran.tangrantech.util.ZhNames;
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
+import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItemStack;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import me.mrCookieSlime.Slimefun.api.BlockStorage;
 import org.bukkit.Bukkit;
 import org.bukkit.GameMode;
@@ -18,6 +22,7 @@ import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.block.Block;
+import org.bukkit.block.data.BlockData;
 import org.bukkit.entity.Player;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.Action;
@@ -84,16 +89,29 @@ public final class LargeStructureFillScript implements NativeLifecycleScript {
 
             Player player = event.getPlayer();
             SlimefunItem sf = BlockStorage.check(block);
-            if (!(sf instanceof TTSuperMultiBlockMachine machine)) return Boolean.FALSE;
+            // ① 糖然科技自己的超多方块
+            if (sf instanceof TTSuperMultiBlockMachine machine) {
+                // 确认要处理才取消：填充棒对着别的东西右键不该被拦（blaze_rod 本身没有原版行为，
+                // 但结构与填充是「消耗背包材料」的重操作，取消掉同 tick 的其它交互语义更干净）
+                try {
+                    event.setCancelled(true);
+                } catch (Throwable ignored) {
+                    // 事件不可取消时忽略
+                }
+                fill(player, machine, block);
+                return Boolean.TRUE;
+            }
 
-            // 确认要处理才取消：填充棒对着别的东西右键不该被拦（blaze_rod 本身没有原版行为，
-            // 但结构与填充是「消耗背包材料」的重操作，取消掉同 tick 的其它交互语义更干净）
+            // ② RSC 系超多方块（星眠 / 口木 / HippoTech / 冷殇 …）——全反射适配，
+            //    糖然科技不 import 任何 RSC 类，没装 RSC 的服上静默跳过
+            Object smb = rscSuperMultiBlock(block);
+            if (smb == null) return Boolean.FALSE;
             try {
                 event.setCancelled(true);
             } catch (Throwable ignored) {
                 // 事件不可取消时忽略
             }
-            fill(player, machine, block);
+            fillRsc(player, smb);
             return Boolean.TRUE;
         } catch (Throwable t) {
             TT.log("大型结构填充处理出错: " + t);
@@ -409,6 +427,358 @@ public final class LargeStructureFillScript implements NativeLifecycleScript {
             return !same;
         } catch (Throwable ignored) {
             return false;
+        }
+    }
+
+    // ==================================================================
+    // RSC 系超多方块适配（星眠 / 口木 / HippoTech / 冷殇 …）
+    //
+    // 这一整段对应原 JS 脚本的 RSC 分支，逻辑与踩过的坑全部照搬：
+    //   · 从 SuperMultiBlockManager.getCoreStorage() 取结构实例
+    //   · 逐格 isFormedCached 判成型；粘液部件还要额外比对「实体方块是否摆对」
+    //   · 先自己把实体方块摆上，再调 buildMultiBlock 让 RSC 写粘液数据
+    //     （RSC 的 buildMultiBlock 对 SlimefunMultiBlockPart 只写数据、从不 setType，
+    //      反过来会得到「机器能成型但方块是空气」的幽灵结构）
+    //   · 必须用 BlockData#getMaterial 而不是 getPlacementMaterial 判"该摆什么"
+    // 全程反射：糖然科技要能在没装 RSC 的服务器上正常加载。
+    // ==================================================================
+
+    /** RSC 超多方块管理器（静态持有核心表）。 */
+    private static final String RSC_MANAGER_CLASS =
+            "org.lins.mmmjjkx.rykenslimefuncustomizer.customs.super_multiblock.SuperMultiBlockManager";
+    /** RSC 单个超多方块实例。 */
+    private static final String RSC_SMB_CLASS =
+            "org.lins.mmmjjkx.rykenslimefuncustomizer.customs.super_multiblock.SuperMultiBlock";
+
+    private static volatile boolean rscProbed;
+    private static Method mRscCoreStorage;
+    private static Method mRscGetLocations;
+    private static Method mRscGetPart;
+    private static Method mRscIsFormedCached;
+    private static Method mRscBuildMultiBlock;
+
+    /** 一个 RSC 待补格。 */
+    private record RscCell(Location loc, Material want, BlockData data) {}
+
+    /** 一次 RSC 结构扫描的结果。 */
+    private static final class RscScan {
+        final Map<String, Integer> needed = new LinkedHashMap<>();
+        final Map<String, String> display = new LinkedHashMap<>();
+        final List<RscCell> toPlace = new ArrayList<>();
+        final List<Location> touched = new ArrayList<>();
+        int incomplete;
+        int unsupported;
+    }
+
+    /**
+     * 探测 RSC 的反射入口（只探一次）。
+     *
+     * <p><b>为什么不直接 import RSC 的类</b>：糖然科技必须能在<b>没装 RSC</b> 的服务器上正常加载，
+     * 直接引用会让类加载阶段就抛 {@code NoClassDefFoundError}。全走反射，探测失败即当作
+     * 「这台服没有 RSC 系结构」静默跳过。</p>
+     */
+    private static boolean probeRsc() {
+        if (rscProbed) return mRscCoreStorage != null;
+        rscProbed = true;
+        try {
+            Class<?> mgr = Class.forName(RSC_MANAGER_CLASS);
+            mRscCoreStorage = mgr.getMethod("getCoreStorage");
+            Class<?> smbCls = Class.forName(RSC_SMB_CLASS);
+            mRscGetLocations = smbCls.getMethod("getLocations");
+            mRscGetPart = smbCls.getMethod("getPart", Location.class);
+            mRscIsFormedCached = smbCls.getMethod("isFormedCached", Location.class);
+            mRscBuildMultiBlock = smbCls.getMethod("buildMultiBlock", Player.class);
+        } catch (Throwable t) {
+            mRscCoreStorage = null;
+            return false;
+        }
+        return true;
+    }
+
+    /** 从 RSC 的核心表里取该位置对应的超多方块实例；不是 RSC 结构返回 null。 */
+    private static Object rscSuperMultiBlock(Block core) {
+        if (!probeRsc()) return null;
+        try {
+            Object map = mRscCoreStorage.invoke(null);
+            if (!(map instanceof Map<?, ?> m)) return null;
+            return m.get(core.getLocation());
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** 沿继承链找字段并读值（RSC 的 target / blockData 是 protected）。 */
+    private static Object readRscField(Object obj, String name) {
+        if (obj == null) return null;
+        Class<?> c = obj.getClass();
+        while (c != null && c != Object.class) {
+            try {
+                Field f = c.getDeclaredField(name);
+                f.setAccessible(true);
+                return f.get(obj);
+            } catch (NoSuchFieldException e) {
+                c = c.getSuperclass();
+            } catch (Throwable t) {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 这个粘液部件应该摆成什么方块。
+     *
+     * <p>口径必须用 {@code BlockData#getMaterial}，<b>不能用 getPlacementMaterial</b>——
+     * 后者是"客户端看到的材质"，和我们真正 {@code setBlockData} 摆的方块不一致时，
+     * 这个部件会永远被判成"不完整"，每次右键都收费重摆、机器永远不成型。</p>
+     */
+    private static Material rscWantedMaterial(Object part, ItemStack target) {
+        Object bdObj = readRscField(part, "blockData");
+        if (bdObj instanceof BlockData bd) {
+            Material m = bd.getMaterial();
+            if (m != null && !m.isAir()) return m;
+        }
+        if (target != null) {
+            Material m = target.getType();
+            if (m != null && !m.isAir()) return m;
+        }
+        return null;
+    }
+
+    /** 扫一遍 RSC 结构，填 {@code out}。 */
+    private static void collectRsc(Object smb, RscScan out) {
+        Set<?> locations;
+        try {
+            Object o = mRscGetLocations.invoke(smb);
+            if (!(o instanceof Set<?> set)) return;
+            locations = set;
+        } catch (Throwable t) {
+            return;
+        }
+
+        for (Object raw : locations) {
+            if (!(raw instanceof Location loc)) continue;
+            Object part;
+            try {
+                part = mRscGetPart.invoke(smb, loc);
+            } catch (Throwable t) {
+                continue;
+            }
+            if (part == null) continue;
+
+            boolean formed = false;
+            try {
+                formed = Boolean.TRUE.equals(mRscIsFormedCached.invoke(smb, loc));
+            } catch (Throwable ignored) {
+                // 视作未成型
+            }
+
+            String cls = part.getClass().getName();
+
+            if (cls.contains("VanillaMultiBlockPart")) {
+                // 原版方块部件：RSC 的 buildMultiBlock 会自己 setType + setBlockData，
+                // 我们只负责统计材料，但要把它算进"会被改动的位置"去过权限检查
+                if (formed) continue;
+                Object bdObj = null;
+                try {
+                    bdObj = part.getClass().getMethod("getBlockData").invoke(part);
+                } catch (Throwable ignored) {
+                    // 取不到就跳过这一格
+                }
+                if (!(bdObj instanceof BlockData bd)) continue;
+                Material mat = bd.getMaterial();
+                if (mat == null || !mat.isItem()) continue;
+                String key = KEY_MC + mat.name();
+                out.needed.merge(key, 1, Integer::sum);
+                out.display.putIfAbsent(key, ZhNames.orEnglish(mat));
+                out.incomplete++;
+                out.touched.add(loc);
+
+            } else if (cls.contains("SlimefunMultiBlockPart")) {
+                // 粘液部件：target 是 SlimefunItemStack（物品 id / 材质都从这里来）
+                Object targetObj = readRscField(part, "target");
+                ItemStack target = (targetObj instanceof ItemStack it) ? it : null;
+
+                String sfId = null;
+                if (targetObj instanceof SlimefunItemStack sis) {
+                    try {
+                        sfId = sis.getItemId();
+                    } catch (Throwable ignored) {
+                        // 退到下面
+                    }
+                }
+                if (sfId == null || sfId.isBlank()) {
+                    out.incomplete++;
+                    if (out.unsupported < 12) {
+                        TT.log("[填充] RSC 部件取不到 id（位置 " + loc.getBlockX() + ","
+                                + loc.getBlockY() + "," + loc.getBlockZ() + "）");
+                    }
+                    out.unsupported++;
+                    continue;
+                }
+
+                Material want = rscWantedMaterial(part, target);
+                Material cur = null;
+                try {
+                    cur = loc.getBlock().getType();
+                } catch (Throwable ignored) {
+                    // 视为未知
+                }
+                boolean blockOk = (want != null && cur == want);
+
+                // 数据在、方块也对 → 这格真的完整
+                if (formed && blockOk) continue;
+
+                // 缺数据或缺方块都要收材料：免费补一个粘液方块 = 玩家挖掉就能拿物品 ⇒ 刷物
+                String key = KEY_SF + sfId.toLowerCase(Locale.ROOT);
+                out.needed.merge(key, 1, Integer::sum);
+                out.display.putIfAbsent(key, rscDisplayName(sfId, target));
+                out.incomplete++;
+                out.touched.add(loc);
+
+                if (!blockOk && want != null) {
+                    Object bdObj = readRscField(part, "blockData");
+                    BlockData bd = (bdObj instanceof BlockData b) ? b : null;
+                    out.toPlace.add(new RscCell(loc, want, bd));
+                }
+
+            } else {
+                // MultiBlockMultiBlockPart（部件是另一台多方块）/ CustomMultiBlockPart（脚本定义）
+                // ——按需求不做支持，跳过并计数
+                out.incomplete++;
+                out.unsupported++;
+                out.touched.add(loc);
+            }
+        }
+    }
+
+    /** 粘液部件的展示名：优先物品显示名，退回 id。 */
+    private static String rscDisplayName(String sfId, ItemStack target) {
+        try {
+            ItemStack it = null;
+            if (target != null) {
+                it = target;
+            } else {
+                SlimefunItem sf = SlimefunItem.getById(sfId.toUpperCase(Locale.ROOT));
+                if (sf != null) it = sf.getItem();
+            }
+            if (it != null && it.getItemMeta() != null && it.getItemMeta().hasDisplayName()) {
+                return it.getItemMeta().getDisplayName();
+            }
+        } catch (Throwable ignored) {
+            // 退到 id
+        }
+        return sfId;
+    }
+
+    /** 摆一个 RSC 部件格：优先按部件自带的 BlockData，退到材质。 */
+    private static boolean placeRscCell(RscCell cell) {
+        try {
+            Block block = cell.loc().getBlock();
+            if (block == null) return false;
+
+            BlockData bd = cell.data();
+            if (bd != null) {
+                Material bdMat = bd.getMaterial();
+                if (bdMat != null && bdMat.isBlock()) {
+                    if (block.getType() == bdMat) return false;   // 幂等
+                    block.setBlockData(bd, false);
+                    return true;
+                }
+            }
+            Material want = cell.want();
+            if (want == null || !want.isBlock()) return false;
+            if (block.getType() == want) return false;
+            block.setType(want, false);
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** 复查：还有多少格未成型（含"数据在但方块不对"的幽灵格）。 */
+    private static int rscLeft(Object smb) {
+        RscScan after = new RscScan();
+        collectRsc(smb, after);
+        return after.incomplete;
+    }
+
+    /** RSC 系结构的一次填充。流程与 {@link #fill} 对齐：扫描 → 权限 → 收费 → 摆放 → 复查。 */
+    private static void fillRsc(Player player, Object smb) {
+        RscScan scan = new RscScan();
+        collectRsc(smb, scan);
+
+        if (scan.incomplete == 0) {
+            player.sendMessage(PREFIX + "这台结构已经是完整的，无需填充");
+            return;
+        }
+        if (scan.needed.isEmpty() && scan.toPlace.isEmpty()) {
+            player.sendMessage("§e" + PREFIX + "有 §c" + scan.incomplete
+                    + " §e个部件无法自动处理（本棒不支持脚本自定义部件与嵌套多方块部件）");
+            return;
+        }
+
+        // 权限检查放在收材料之前：没权限就一点都不该动，也不能先把材料扣了
+        for (Location loc : scan.touched) {
+            Location probeLoc = pickPermissionProbe(loc);
+            if (probeLoc == null) continue;
+            Block probe = probeLoc.getBlock();
+            if (hasBuildPermission(player, probe)) continue;
+            player.sendMessage("§c" + PREFIX + "你没有权限修改这里的方块！");
+            return;
+        }
+
+        boolean creative = false;
+        try {
+            creative = player.getGameMode() == GameMode.CREATIVE;
+        } catch (Throwable ignored) {
+            // 取不到模式按生存处理
+        }
+
+        if (!creative) {
+            List<String> miss = new ArrayList<>();
+            for (Map.Entry<String, Integer> e : scan.needed.entrySet()) {
+                int have = countNeed(player, e.getKey());
+                if (have < e.getValue()) {
+                    miss.add(scan.display.getOrDefault(e.getKey(), e.getKey())
+                            + " x" + (e.getValue() - have));
+                }
+            }
+            if (!miss.isEmpty()) {
+                player.sendMessage("§c缺少材料: " + String.join("、", miss));
+                return;
+            }
+            for (Map.Entry<String, Integer> e : scan.needed.entrySet()) {
+                takeNeed(player, e.getKey(), e.getValue());
+            }
+            try {
+                player.updateInventory();
+            } catch (Throwable ignored) {
+                // 已废弃接口
+            }
+        }
+
+        // ① 先自己把实体方块摆上（RSC 对粘液部件只写数据、从不 setType）
+        int placed = 0;
+        for (RscCell cell : scan.toPlace) {
+            if (placeRscCell(cell)) placed++;
+        }
+
+        // ② 再让 RSC 写粘液数据 / 摆它自己那部分原版方块部件
+        try {
+            mRscBuildMultiBlock.invoke(smb, player);
+        } catch (Throwable t) {
+            TT.log("[填充] 调用 RSC buildMultiBlock 失败: " + t);
+        }
+
+        int left = rscLeft(smb);
+        if (left > 0) {
+            player.sendMessage("§e" + PREFIX + "已补 " + placed + " 处方块，但还有 §c" + left
+                    + " §e个部件没能成型（可能是脚本自定义部件或嵌套多方块部件，请手动放置）");
+        } else {
+            player.sendMessage(creative
+                    ? "§a" + PREFIX + "搭建完成（创造模式 · 一键填充）"
+                    : "§a" + PREFIX + "搭建完成");
         }
     }
 

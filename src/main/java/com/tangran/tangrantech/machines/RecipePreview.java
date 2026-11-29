@@ -43,6 +43,16 @@ public final class RecipePreview {
 
     private RecipePreview() {}
 
+    /**
+     * 粘液刻 → 秒的文本（1 粘液刻 = 0.5 秒）。
+     *
+     * <p>偶数刻出整数（24 → "12"），奇数刻出 .5（1 → "0.5"）。
+     * 生成器的 tickRate 可以是奇数，整数除法会把 1 刻显示成「0 秒」。</p>
+     */
+    private static String halfSeconds(int ticks) {
+        return (ticks % 2 == 0) ? String.valueOf(ticks / 2) : (ticks / 2) + ".5";
+    }
+
     /** RSC 的 {@code GUIDE_ITEM_OUTPUT_INDEX}：Slimefun 指南物品页固定在 16 号槽放机器物品。 */
     private static final int GUIDE_ITEM_OUTPUT_INDEX = 16;
 
@@ -224,11 +234,15 @@ public final class RecipePreview {
                 oi++;
             }
 
-            // 6) 进度槽：显示耗时（对齐 RSC richFormatSeconds(ticks/2)）
+            // 6) 进度槽：显示耗时（单位＝粘液刻；1 粘液刻 = 0.5 秒 = 10 游戏刻）
             if (progressSlot >= 0) {
                 ItemStack bar = (menu != null && menu.progressItem != null)
                         ? menu.progressItem.clone() : new ItemStack(Material.FLINT_AND_STEEL);
-                addLore(bar, "§7耗时: §f" + (recipe.getTicks() / 2.0d) + " 秒");
+                // getTicks() 是粘液刻（1 粘液刻 = 0.5 秒），/2 才是真实秒数。
+                // 机器配方：yml seconds → 原样传入 → MachineRecipe 构造 ×2 = 粘液刻
+                //           → seconds:12 → getTicks()=24 → 显示 12 秒。
+                // 生成器：tickRate 本身就是粘液刻 → tickRate:10 → getTicks()=10 → 显示 5 秒。
+                addLore(bar, "§7耗时: §f" + halfSeconds(recipe.getTicks()) + " 秒");
                 inv.addItem(progressSlot, bar, ChestMenuUtils.getEmptyClickHandler());
             }
 

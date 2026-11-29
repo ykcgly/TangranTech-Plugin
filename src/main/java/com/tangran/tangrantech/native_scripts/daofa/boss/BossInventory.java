@@ -67,7 +67,12 @@ public final class BossInventory {
 
             // ★ 关键保护：存在上一轮未归还的备份时，先还给玩家；还不了就绝不覆盖。
             File old = backupFile(player.getName());
-            if (old.isFile()) {
+            // ★ 必须用 AddonPaths.docExists 而不是 File#isFile：
+            //   BOSS战 目录命中 AddonPaths 的「文档库」路由（docParts），
+            //   writeJson 走的是 SQLite（Store.save），磁盘上根本没有 .json 文件。
+            //   用 isFile() 判断会永远为 false —— 这条「先还旧备份再覆盖」的保护形同虚设，
+            //   上一轮没还的背包会被新一轮直接覆盖，物品永久丢失。
+            if (AddonPaths.docExists(old)) {
                 if (!restore(player)) {
                     BossLog.warn("检测到未归还的二阶段背包备份，且当前无法返还，已阻止本次备份覆盖"
                             + "（玩家 " + player.getName() + "）");
@@ -131,7 +136,10 @@ public final class BossInventory {
     /** 从指定文件返还。 */
     private static boolean restore(Player player, File file) {
         try {
-            if (file == null || !file.isFile()) return false;
+            // ★ 同样必须走 docExists：备份在 SQLite 里，磁盘上没有文件。
+            //   这一行原来写的是 !file.isFile() ⇒ 永远 true ⇒ 返还**从来没执行过**，
+            //   实机表现就是「挑战结束/死亡后背包不返还、Boss 装备留在身上」。
+            if (file == null || !AddonPaths.docExists(file)) return false;
             Map<String, Object> data = AddonPaths.readJson(file);
             Object b64 = (data == null) ? null : data.get("base64");
             if (b64 == null) return false;

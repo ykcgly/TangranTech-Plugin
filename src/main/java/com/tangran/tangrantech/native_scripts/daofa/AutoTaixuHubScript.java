@@ -25,7 +25,8 @@ import org.bukkit.inventory.meta.ItemMeta;
  * 「道法/自动太虚枢机」的原生实现（对应 {@code scripts/道法/自动太虚枢机.js}）。
  *
  * <p>为「命轨织机」{@code TR_MGZJ} 提供自动化的「捕捞」玩法：第 5 格（槽位 4）放一枚
- * {@code TR_MGXX}（命轨星屑），机器每隔 1 秒推进一次进度条（5 格），满 5 格后消耗一枚输入，
+ * {@code TR_MGXX}（命轨星屑），机器每 <b>5 秒</b>推进 20%（5 格进度条逐格点亮，每次挑一个
+ * 音效池音色播放），满 5 格即 <b>25 秒</b>完成一次，消耗一枚输入，
  * 并按 30% 概率产出 4 个 {@code TR_TXSJ}（太虚枢机），否则产出 4 个随机原版物品，
  * 结果堆叠进 9~44 号输出槽。</p>
  *
@@ -34,9 +35,11 @@ import org.bukkit.inventory.meta.ItemMeta;
  *   <li>原脚本靠 RSC 的 {@code onPlace}/{@code onBreak} 钩子为每台机器起一个
  *       {@code runTaskTimer(0, 20)} 任务。这种做法的副作用是：<b>服务器重启后，
  *       已经放置好的机器再也不会恢复进度</b>（任务丢了，且没有任何补挂逻辑）。</li>
- *   <li>本实现改走 {@link ScriptMachineItem} 每刻回调的 {@code tick}，用一个按坐标维护的
- *       计数器把节奏压到「第 1、21、41…刻各处理一次」，与原来 {@code delay=0, period=20}
- *       的触发时刻完全一致，同时天然免疫重启、也天然随机器被破坏/区块卸载而停止。</li>
+ *   <li>本实现改走 {@link ScriptMachineItem} 每刻回调的 {@code tick}，用<b>按坐标维护的时间戳</b>
+ *       （{@link System#currentTimeMillis()}）做节流，每 {@code STEP_INTERVAL_MS}（5 秒）推进一段。
+ *       早期版本用「tick 调用次数 % 20」对齐原 {@code delay=0, period=20}，但那个换算依赖
+ *       「机器每秒恰好被 tick 20 次」，tick 频率一变实际耗时就会漂移（表现为单次工作时间变长）。
+ *       改用墙钟后既是固定 25 秒，也天然免疫重启、随机器被破坏/区块卸载而停止。</li>
  *   <li>仍额外挂一个 {@link BlockBreakEvent} 监听，只为清理状态表，避免长跑服内存缓慢增长。</li>
  * </ul>
  */
@@ -53,10 +56,22 @@ public final class AutoTaixuHubScript implements NativeLifecycleScript {
     private static final int OUTPUT_SLOT_FROM = 9;
     private static final int OUTPUT_SLOT_TO = 44;
 
-    /** 进度上限（格）。 */
+    /** 进度上限（格），同时也是「一次工作分成几段」。 */
     private static final int PROGRESS_MAX = 5;
-    /** 处理周期（刻），与原脚本 runTaskTimer(0, 20) 一致。 */
-    private static final int PERIOD = 20;
+
+    /**
+     * 每段（一次 20%）的真实毫秒数。
+     *
+     * <p>一次完整工作 = {@link #PROGRESS_MAX} × 该值 = <b>25 秒</b>，
+     * 也就是每 5 秒推进 20%、5 格进度条逐格点亮。</p>
+     *
+     * <p><b>为什么按墙钟而不是按 tick 计数</b>：原实现用「tick 调用次数 %
+     * {@code PERIOD}」计时，前提是机器每秒恰好被 tick 20 次。一旦服务端
+     * tick 频率、区块加载状态或 Slimefun 的机器调度节奏变化，实际耗时就会漂移
+     * （表现就是「单次工作时间太长」）。改用 {@link System#currentTimeMillis()}
+     * 后，无论 tick 快慢，每段都严格是 5 秒。</p>
+     */
+    private static final long STEP_INTERVAL_MS = 5000L;
 
     /** 产出太虚枢机的概率；其余情况产随机原版物。 */
     private static final double TXSJ_CHANCE = 0.3;
@@ -74,8 +89,13 @@ public final class AutoTaixuHubScript implements NativeLifecycleScript {
 
     private static final Random RANDOM = new Random();
 
-    /** 位置 key → 已过去的刻数（用于把 tick 压成 20 刻一次）。 */
-    private static final ConcurrentHashMap<String, Integer> AGE = new ConcurrentHashMap<>();
+    /**
+     * 位置 key → 上一段的开始时间（毫秒）。
+     *
+     * <p>存在 = 这轮工作已在运行；不存在 = 空闲，等输入槽放料才起步。
+     * 用 {@code null} 与「0 毫秒」区分空闲和运行，避免 0% 与未开始混淆。</p>
+     */
+    private static final ConcurrentHashMap<String, Long> LAST_STEP = new ConcurrentHashMap<>();
     /** 位置 key → 当前进度（0..5）。 */
     private static final ConcurrentHashMap<String, Integer> PROGRESS = new ConcurrentHashMap<>();
 
@@ -88,63 +108,75 @@ public final class AutoTaixuHubScript implements NativeLifecycleScript {
         if (!(args[0] instanceof ScriptMachineItem.TickInfo info)) return null;
 
         try {
+            BlockMenu menu = info.menu();
+            if (menu == null) return null;
+
             Location loc = info.block().getLocation();
             String key = locKey(loc);
+            long now = System.currentTimeMillis();
+            int progress = PROGRESS.getOrDefault(key, 0);
 
-            int age = AGE.merge(key, 1, Integer::sum);
-            // 原脚本是 runTaskTimer(delay=0, period=20)：首次在下一刻执行，此后每 20 刻一次。
-            // 计数器从 1 开始，因此「模 20 余 1」正好对齐原触发时刻。
-            if (age % PERIOD != 1) return null;
+            // 上一轮因为输出槽满而卡在最后一格：每拍都重试，不受 5 秒节流限制，
+            // 否则玩家取完货还要再等 5 秒才出产物。
+            if (progress >= PROGRESS_MAX) {
+                finish(key, loc, menu);
+                return null;
+            }
 
-            step(key, loc, info.menu());
+            Long last = LAST_STEP.get(key);
+            if (last == null) {
+                // 空闲态：输入槽有命轨星屑才记下起点（此刻 0%，第一次 20% 在 5 秒后）
+                if (!isInput(menu.getItemInSlot(INPUT_SLOT))) {
+                    updateProgress(menu, 0);
+                    return null;
+                }
+                LAST_STEP.put(key, now);
+                updateProgress(menu, 0);
+                return null;
+            }
+
+            // 运行中：每满 STEP_INTERVAL_MS 推进一段（20%）
+            if (now - last < STEP_INTERVAL_MS) return null;
+            LAST_STEP.put(key, now);
+
+            progress++;
+            PROGRESS.put(key, progress);
+            updateProgress(menu, progress);
+            // 每完成 20% 从音效池里随机挑一个播放
+            playFishingSound(loc);
+
+            if (progress >= PROGRESS_MAX) {
+                finish(key, loc, menu);
+            }
         } catch (Throwable t) {
             TT.log("自动太虚枢机 tick 出错: " + t);
         }
         return null;
     }
 
-    /** 一次推进：无进度 → 看输入决定是否起步；有进度 → 加一格，满则结算。 */
-    private static void step(String key, Location loc, BlockMenu menu) {
-        if (menu == null) return;
-
-        int progress = PROGRESS.getOrDefault(key, 0);
-        ItemStack input = menu.getItemInSlot(INPUT_SLOT);
-
-        if (progress == 0) {
-            if (isInput(input)) {
-                PROGRESS.put(key, 1);
-                updateProgress(menu, 1);
-                playFishingSound(loc);
-            } else {
-                updateProgress(menu, 0);
-            }
-            return;
-        }
-
-        progress++;
-        if (progress >= PROGRESS_MAX) {
-            ItemStack out = randomOutputStack();
-            // 先塞输出、成功才扣输入：addToOutput 在输出槽满时返回 false，
-            // 原顺序（先 consumeInput）会把命轨星屑吞掉且产出蒸发。
-            if (out != null && addToOutput(menu, out)) {
-                consumeInput(menu);
-                PROGRESS.put(key, 0);
-                updateProgress(menu, 0);
-                try {
-                    loc.getWorld().playSound(loc.clone().add(0.5, 0.5, 0.5),
-                            "entity.experience_orb.pickup", 1.0f, 1.5f);
-                } catch (Throwable ignored) {
-                    // 音效失败忽略
-                }
-            } else {
-                // 输出满（或产出异常）：不扣输入、保持满进度，等玩家取货后下一拍自然重试
-                PROGRESS.put(key, PROGRESS_MAX);
-                updateProgress(menu, BAR_LENGTH);
+    /**
+     * 结算一次工作：塞产出、扣输入、进度清零。
+     *
+     * <p>输出槽满（{@link #addToOutput} 返回 false）时<b>不扣输入</b>、保持满格进度条，
+     * 由下一拍重试 —— 原顺序（先扣输入）会把命轨星屑吞掉且产出蒸发。</p>
+     */
+    private static void finish(String key, Location loc, BlockMenu menu) {
+        ItemStack out = randomOutputStack();
+        if (out != null && addToOutput(menu, out)) {
+            consumeInput(menu);
+            PROGRESS.put(key, 0);
+            LAST_STEP.remove(key);          // 清零起点，下一轮重新计时
+            updateProgress(menu, 0);
+            try {
+                loc.getWorld().playSound(loc.clone().add(0.5, 0.5, 0.5),
+                        "entity.experience_orb.pickup", 1.0f, 1.5f);
+            } catch (Throwable ignored) {
+                // 音效失败忽略
             }
         } else {
-            PROGRESS.put(key, progress);
-            updateProgress(menu, progress);
-            playFishingSound(loc);
+            // 输出满（或产出异常）：不扣输入、保持满进度，等玩家取货后重试
+            PROGRESS.put(key, PROGRESS_MAX);
+            updateProgress(menu, BAR_LENGTH);
         }
     }
 
@@ -315,7 +347,7 @@ public final class AutoTaixuHubScript implements NativeLifecycleScript {
                 Location loc = event.getBlock().getLocation();
                 String key = world.getName() + ':' + loc.getBlockX() + ':'
                         + loc.getBlockY() + ':' + loc.getBlockZ();
-                AGE.remove(key);
+                LAST_STEP.remove(key);
                 PROGRESS.remove(key);
             } catch (Throwable ignored) {
                 // 忽略
@@ -325,7 +357,7 @@ public final class AutoTaixuHubScript implements NativeLifecycleScript {
 
     /** 供调试/卸载使用。 */
     public static void shutdown() {
-        AGE.clear();
+        LAST_STEP.clear();
         PROGRESS.clear();
     }
 }

@@ -14,7 +14,6 @@ import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.entity.ArmorStand;
 import org.bukkit.entity.Entity;
-import org.bukkit.entity.EntityType;
 import org.bukkit.entity.LargeFireball;
 import org.bukkit.entity.Mob;
 import org.bukkit.entity.LivingEntity;
@@ -375,7 +374,9 @@ public final class BossPhaseThreeFour {
             if (eq == null) return;
             for (Map.Entry<String, ItemStack> e : gear.entrySet()) {
                 try {
-                    eq.setItem(EquipmentSlot.valueOf(e.getKey()), e.getValue());
+                    // 还原装备同样要消毒：这些物品会在实体重追踪时随 set_equipment 下发
+                    eq.setItem(EquipmentSlot.valueOf(e.getKey()),
+                            BossFx.safeGear(e.getValue(), "还原" + e.getKey()));
                 } catch (Throwable ignored) {
                     // 忽略
                 }

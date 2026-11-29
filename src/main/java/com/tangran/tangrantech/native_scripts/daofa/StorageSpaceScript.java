@@ -7,6 +7,8 @@ import com.tangran.tangrantech.util.AddonPaths;
 import com.tangran.tangrantech.util.Colors;
 import com.tangran.tangrantech.util.Perms;
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
+import io.github.thebusybiscuit.slimefun4.libraries.dough.skins.PlayerHead;
+import io.github.thebusybiscuit.slimefun4.libraries.dough.skins.PlayerSkin;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -117,6 +119,24 @@ public final class StorageSpaceScript implements NativeLifecycleScript {
 
     /** 分类界面标题与主界面一致（原脚本如此，方便识别为同一系统）。 */
     private static final String TITLE_CAT = TITLE_MAIN;
+
+    // ------------------------------------------------------------------
+    // 菜单按钮头颅
+    // ------------------------------------------------------------------
+    //
+    // 原 RSC 版 JS 无法直接给头颅物品设置纹理（旧的 skullItem() 依赖 NMS 反射
+    // CraftMetaSkull，1.21 已失效），只能建一个隐藏分组 Tr_cdtl「菜单头颅」、
+    // 往里塞三个 skull_hash 假物品，再在界面里按 sfid 引用它们当图标。
+    //
+    // 原生化后可以直接用 dough 的 PlayerSkin.fromBase64 + PlayerHead.getItemStack
+    // 造出带纹理的头颅，不再需要那套假物品/假分组，故内联 base64。
+
+    /** 洞天福地入口按钮纹理（原 Tr_洞天福地）。 */
+    private static final String SKULL_DONGTIAN = "eyJ0ZXh0dXJlcyI6eyJTS0lOIjp7InVybCI6Imh0dHA6Ly90ZXh0dXJlcy5taW5lY3JhZnQubmV0L3RleHR1cmUvNDUyOGVkNDU4MDI0MDBmNDY1YjVjNGUzYTZiN2E5ZjJiNmE1YjNkNDc4YjZmZDg0OTI1Y2M1ZDk4ODM5MWM3ZCJ9fX0=";
+    /** 福地生珍入口按钮纹理（原 Tr_福地生珍）。 */
+    private static final String SKULL_FUDI_SHENGZHEN = "eyJ0ZXh0dXJlcyI6eyJTS0lOIjp7InVybCI6Imh0dHA6Ly90ZXh0dXJlcy5taW5lY3JhZnQubmV0L3RleHR1cmUvNzczYjM1NWM5MWJjYzQyMjA4OWQwM2Y1NDY5ODdlMWE3MWVlNzc1OWY0YzdkNTdlZDU5ODgyY2U4YmM2MTM3NCJ9fX0=";
+    /** 灵圃入口按钮纹理（原 Tr_灵圃）。 */
+    private static final String SKULL_LINGPU = "eyJ0ZXh0dXJlcyI6eyJTS0lOIjp7InVybCI6Imh0dHA6Ly90ZXh0dXJlcy5taW5lY3JhZnQubmV0L3RleHR1cmUvMTg0NzEyZWNiZjFjNmNlOWRlMTIzMGJmYTA1ODMxYWEzYzVkMGVlOWQxYmE1OWRlZWY3YTMxY2FmZDdkOGVmMyJ9fX0=";
 
     // ------------------------------------------------------------------
     // 槽位
@@ -700,10 +720,23 @@ public final class StorageSpaceScript implements NativeLifecycleScript {
         return named(new ItemStack(mat), name, null);
     }
 
-    /** 用粘液物品当底板的按钮；id 不存在时回落成末影箱。 */
-    private static ItemStack slimefunItemButton(String sfId, String name, List<String> loreLines) {
-        ItemStack item = slimefunItem(sfId);
-        if (item == null) item = new ItemStack(Material.ENDER_CHEST);
+    /**
+     * 用 Base64 头颅纹理当底板的按钮。
+     *
+     * <p>取代原「菜单头颅」分组（{@code Tr_cdtl}）里的三个展示物品 —— 原版靠
+     * {@code material_type: skull_hash} 的假物品 + sfid 引用才能显示纹理。
+     * 这里直接用 dough 的 {@link PlayerSkin#fromBase64} 与
+     * {@link PlayerHead#getItemStack}，不涉及 NMS 反射。</p>
+     *
+     * <p>纹理解析失败时回落成普通玩家头颅，保证按钮仍可见、仍可点。</p>
+     */
+    private static ItemStack skullButton(String base64, String name, List<String> loreLines) {
+        ItemStack item;
+        try {
+            item = PlayerHead.getItemStack(PlayerSkin.fromBase64(base64));
+        } catch (Throwable t) {
+            item = new ItemStack(Material.PLAYER_HEAD);
+        }
         return named(item, Colors.c(name), Colors.c(loreLines));
     }
 
@@ -874,7 +907,7 @@ public final class StorageSpaceScript implements NativeLifecycleScript {
         Inventory inv = Bukkit.createInventory(holder, MENU_SIZE, legacy(Colors.c(TITLE_MAIN)));
         for (int i = 0; i < MENU_SIZE; i++) inv.setItem(i, glass("§0", "BLACK_STAINED_GLASS_PANE"));
 
-        inv.setItem(FUDI_MAIN_SLOT, slimefunItemButton("TR_洞天福地", "§d§l洞天福地", List.of("§e点击进入")));
+        inv.setItem(FUDI_MAIN_SLOT, skullButton(SKULL_DONGTIAN, "§d§l洞天福地", List.of("§e点击进入")));
 
         for (CatDef cat : CATEGORIES) {
             Material mat = Material.matchMaterial(cat.icon());
@@ -939,9 +972,9 @@ public final class StorageSpaceScript implements NativeLifecycleScript {
         for (int s = ITEMS_PER_PAGE; s < MENU_SIZE; s++) {
             inv.setItem(s, glass("§0", "GRAY_STAINED_GLASS_PANE"));
         }
-        inv.setItem(FUDI_CATEGORY_SLOT, slimefunItemButton("TR_福地生珍", "§d§l福地生珍",
+        inv.setItem(FUDI_CATEGORY_SLOT, skullButton(SKULL_FUDI_SHENGZHEN, "§d§l福地生珍",
                 List.of("§7进入福地生珍领取菜单", "§e点击进入")));
-        inv.setItem(LINGPU_BUTTON_SLOT, slimefunItemButton("TR_灵圃", "{#87dea5}&l灵{#8dde87}&l圃",
+        inv.setItem(LINGPU_BUTTON_SLOT, skullButton(SKULL_LINGPU, "{#87dea5}&l灵{#8dde87}&l圃",
                 List.of("§7进入灵圃种植菜单", "§e点击进入")));
         inv.setItem(DONGTIAN_BACK_SLOT, glass("§e§l返回主菜单", "BARRIER"));
         return inv;

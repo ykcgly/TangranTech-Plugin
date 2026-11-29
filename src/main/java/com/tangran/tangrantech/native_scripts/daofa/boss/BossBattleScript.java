@@ -23,7 +23,6 @@ import org.bukkit.event.player.PlayerToggleFlightEvent;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.Plugin;
 import org.bukkit.potion.PotionEffectType;
-import com.tangran.tangrantech.native_scripts.daofa.EquipmentScript;
 import com.tangran.tangrantech.native_scripts.daofa.LuxianSword;
 
 /**
@@ -748,10 +747,22 @@ public final class BossBattleScript implements NativeLifecycleScript {
             try {
                 Player p = event.getPlayer();
                 if (p == null) return;
-                // 要么正在挑战（那份备份还在服役），要么把孤儿备份还回去
+
+                // ★ 与原脚本逐字一致（BOSS战.js L12667-12668）：
+                //   「还背包」和「清二阶段锁」是**无条件**执行的，不看在不在挑战中。
+                //
+                //   曾经的坑：这两步被包在 `if (!BossFight.isActive(p))` 里。
+                //   一旦战局状态因为「挑战中退出 / 脚本重载 / 收场没走完」还留在内存，
+                //   isActive 仍是 true ⇒ 直接跳过返还 ⇒ 实机表现就是
+                //   「挑战中退出后重连，挑战装备留在包里，挑战前的背包再也回不来」。
+                //
+                //   restore 内部自己会判断「没有备份文件」「玩家已死亡」并安全返回，
+                //   所以无条件调用是安全的（不会误清正常玩家的背包）。
+                BossInventory.restore(p);
+                BossChallengeState.removeLock(p);
+
+                // 下面这些才需要「确实不在挑战中」才做
                 if (!BossFight.isActive(p)) {
-                    BossInventory.restore(p);
-                    BossChallengeState.removeLock(p);
                     LuxianSword.clearNoSwordRide(p);
                     // 上一次挑战中途退出的话，包里可能还留着盾/甘露
                     BossPhaseTwoItems.cleanResidual(p);

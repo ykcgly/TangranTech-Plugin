@@ -68,7 +68,11 @@ public final class Recipes {
                 }
             }
 
-            int ticks = Math.max(0, r.getInt("seconds", 0)) * 2;
+            // yml 的 seconds 就是「真实秒数」（RSC 语义：CustomMachineRecipe 里
+            // 也是 seconds × 2 转成粘液刻）。Slimefun 的 MachineRecipe 构造函数
+            // 本身就叫 seconds、内部做 this.ticks = seconds * 2 —— 所以这里原样传入，
+            // 让父类完成「秒 → 粘液刻」的转换，绝不能再自己乘或 setTicks 覆盖。
+            int ticks = Math.max(0, r.getInt("seconds", 0));
             ItemStack[] output;
             int[] chance;
             ConfigurationSection outputSec = r.getConfigurationSection("output");
@@ -76,7 +80,7 @@ public final class Recipes {
                 output = new ItemStack[0];
                 chance = new int[0];
             } else if (outputSec.contains("1")) {
-                List<String> keys = new ArrayList<>(outputSec.getKeys(false));
+                List<String> keys = numericKeys(outputSec);
                 keys.sort(NUMERIC);
                 output = new ItemStack[keys.size()];
                 chance = new int[keys.size()];
@@ -93,7 +97,16 @@ public final class Recipes {
                 chance = new int[] { clamp(outputSec.getInt("chance", 100), 1, 100) };
             }
             boolean chooseOne = r.getBoolean("chooseOne", false);
-            return new TTRecipe(ticks, input, output, noConsume, damage, chance, inSlot, chooseOne);
+            int pickCount = readPickCount(outputSec);
+            // chooseOne 与 pRFO 互斥：两者都写时以 pRFO 为准并告警
+            if (chooseOne && pickCount > 0) {
+                TT.log("配方 " + name + ": chooseOne 与 pRFO 互斥，按 pRFO=" + pickCount
+                        + " 处理（忽略 chooseOne）");
+                chooseOne = false;
+            }
+            // 构造后 getTicks() = seconds × 2（粘液刻）；机器真实耗时 = 粘液刻 × 0.5 秒 = seconds 秒。
+            return new TTRecipe(ticks, input, output, noConsume, damage, chance, inSlot,
+                    chooseOne, pickCount);
         } catch (Exception e) {
             TT.log("配方 " + name + " 解析失败: " + e);
             return null;
@@ -111,7 +124,7 @@ public final class Recipes {
         List<ItemStack> outs = new ArrayList<>();
         List<Integer> chances = new ArrayList<>();
         if (outputsSec != null) {
-            List<String> keys = new ArrayList<>(outputsSec.getKeys(false));
+            List<String> keys = numericKeys(outputsSec);
             keys.sort(NUMERIC);
             for (String k : keys) {
                 ConfigurationSection o = outputsSec.getConfigurationSection(k);
@@ -132,9 +145,44 @@ public final class Recipes {
         if (outs.isEmpty()) return null;
         int[] ch = chances.stream().mapToInt(Integer::intValue).toArray();
         int ticks = Math.max(1, tickRate);
-        return new TTRecipe(ticks, new ItemStack[0], outs.toArray(new ItemStack[0]),
-                new boolean[0], new int[0], ch, new int[0],
-                section.getBoolean("chooseOne", false));
+        boolean chooseOne = section.getBoolean("chooseOne", false);
+        int pickCount = readPickCount(outputsSec);
+        if (chooseOne && pickCount > 0) {
+            TT.log("mat_generators " + section.getName() + ": chooseOne 与 pRFO 互斥，按 pRFO="
+                    + pickCount + " 处理（忽略 chooseOne）");
+            chooseOne = false;
+        }
+        TTRecipe recipe = new TTRecipe(ticks, new ItemStack[0], outs.toArray(new ItemStack[0]),
+                new boolean[0], new int[0], ch, new int[0], chooseOne, pickCount);
+        // MachineRecipe 构造函数会把传入值再 ×2（那是给「秒」口径用的）；
+        // 生成器的 tickRate 本身就是「粘液刻」（1 粘液刻 = 0.5 秒），
+        // 所以覆盖回去，让 getTicks() == tickRate：tickRate:10 → 5 秒。
+        recipe.setTicks(ticks);
+        return recipe;
+    }
+
+    /** 只取「纯数字」编号键（跳过 {@code pRFO} 这类与产物并列的配置键）。 */
+    private static List<String> numericKeys(ConfigurationSection sec) {
+        List<String> out = new ArrayList<>();
+        for (String k : sec.getKeys(false)) {
+            boolean digits = !k.isEmpty();
+            for (int i = 0; i < k.length() && digits; i++) digits = Character.isDigit(k.charAt(i));
+            if (digits) out.add(k);
+        }
+        return out;
+    }
+
+    /**
+     * 读取 output / outputs 段里的 {@code pRFO}（全名 {@code pickRandomFromOption}）。
+     *
+     * <p>值 = 从这些产物里随机挑几种输出；0 或缺失 = 未启用。
+     * 与配方级的 {@code chooseOne} 互斥。</p>
+     */
+    private static int readPickCount(ConfigurationSection outputSec) {
+        if (outputSec == null) return 0;
+        int v = outputSec.getInt("pRFO", 0);
+        if (v <= 0) v = outputSec.getInt("pickRandomFromOption", 0);
+        return Math.max(0, v);
     }
 
     private static int clamp(int v, int lo, int hi) {

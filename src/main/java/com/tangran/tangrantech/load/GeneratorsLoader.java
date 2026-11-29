@@ -62,7 +62,13 @@ public final class GeneratorsLoader {
         TT.plugin.getLogger().info("generators.yml: 注册 " + ok + ", 跳过 " + skip);
     }
 
-    /** 解析燃料表；seconds 单位秒，内部换算为刻。缺失/非法条目跳过。 */
+    /**
+     * 解析燃料表；{@code seconds} 单位秒。缺失/非法条目跳过。
+     *
+     * <p>单位交给 {@link MachineFuel} 自己转换：它的构造参数就是「秒」，
+     * 内部做 {@code this.ticks = seconds * 2}（字节码实证）。这里绝不能再乘 2，
+     * 否则 ticks = seconds×4、燃烧时长翻倍（与 {@code Recipes.readOne} 曾经犯的是同一个错）。</p>
+     */
     static List<MachineFuel> readFuels(ConfigurationSection fuelsSec) {
         List<MachineFuel> out = new ArrayList<>();
         if (fuelsSec == null) return out;
@@ -76,9 +82,11 @@ public final class GeneratorsLoader {
                 if (seconds < 0) { TT.log("燃料 " + key + ": seconds 非法，跳过"); continue; }
                 ConfigurationSection outputSec = f.getConfigurationSection("output");
                 ItemStack output = Read.item(outputSec, true);
+                // 原样传入：MachineFuel 内部完成「秒 → 粘液刻」（×2）。
+                // 曾写成 seconds*2 → ticks = seconds×4 → 燃烧时间是配置值的 2 倍。
                 out.add(output == null
-                        ? new MachineFuel(seconds * 2, input)
-                        : new MachineFuel(seconds * 2, input, output));
+                        ? new MachineFuel(seconds, input)
+                        : new MachineFuel(seconds, input, output));
             } catch (Exception e) {
                 TT.log("燃料 " + key + " 解析失败: " + e);
             }

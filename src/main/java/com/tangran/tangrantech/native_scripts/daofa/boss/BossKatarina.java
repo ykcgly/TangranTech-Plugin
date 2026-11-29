@@ -15,11 +15,7 @@ import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.WitherSkeleton;
 import org.bukkit.inventory.ItemStack;
-import org.bukkit.inventory.meta.ArmorMeta;
 import org.bukkit.inventory.meta.LeatherArmorMeta;
-import org.bukkit.inventory.meta.trim.ArmorTrim;
-import org.bukkit.inventory.meta.trim.TrimMaterial;
-import org.bukkit.inventory.meta.trim.TrimPattern;
 import org.bukkit.plugin.Plugin;
 import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
@@ -576,11 +572,11 @@ public final class BossKatarina implements BossGuardian {
             try {
                 var equip = boss.getEquipment();
                 if (equip != null) {
-                    equip.setHelmet(BossGuardianSkin.head(id(), null, null));
-                    equip.setChestplate(katarinaArmor(Material.LEATHER_CHESTPLATE));
-                    equip.setLeggings(katarinaArmor(Material.LEATHER_LEGGINGS));
-                    equip.setBoots(katarinaArmor(Material.LEATHER_BOOTS));
-                    equip.setItemInMainHand(new ItemStack(Material.IRON_SWORD, 1));
+                    equip.setHelmet(BossFx.safeGear(BossGuardianSkin.head(id(), null, null), "Katarina头颅"));
+                    equip.setChestplate(BossFx.safeGear(katarinaArmor(Material.LEATHER_CHESTPLATE), "Katarina胸甲"));
+                    equip.setLeggings(BossFx.safeGear(katarinaArmor(Material.LEATHER_LEGGINGS), "Katarina护腿"));
+                    equip.setBoots(BossFx.safeGear(katarinaArmor(Material.LEATHER_BOOTS), "Katarina靴子"));
+                    equip.setItemInMainHand(BossFx.safeGear(new ItemStack(Material.IRON_SWORD, 1), "Katarina铁剑"));
                     equip.setHelmetDropChance(0.0f);
                     equip.setChestplateDropChance(0.0f);
                     equip.setLeggingsDropChance(0.0f);
@@ -1941,9 +1937,8 @@ public final class BossKatarina implements BossGuardian {
                     // 忽略
                 }
                 try {
-                    if (meta instanceof ArmorMeta armor) {
-                        armor.setTrim(new ArmorTrim(TrimMaterial.EMERALD, TrimPattern.RIB));
-                    }
+                    // 不再打纹饰：纹饰引用注册表项，老客户端（ViaVersion 接入）解不出来
+                    // → set_equipment 解码失败被踢。详见 BossFx 相关注释。
                 } catch (Throwable ignored) {
                     // 忽略
                 }

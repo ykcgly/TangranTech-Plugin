@@ -109,6 +109,20 @@ public final class ItemsLoader {
         // 破坏掉落不需要任何 handler：Slimefun 的 BlockListener 会调 getDrops()（基类默认
         // = 本体模板）并 setDropItems(false) 取消原版掉落，这里再手动补一份就是双倍掉落
         item.register(TT.plugin);
+
+        // hidden: true —— 物品照常注册（SlimefunItem.getById 查得到、可参与配方、
+        // 可被其它配置引用），但不进入所属分组的物品列表，玩家在指南界面看不到它。
+        // 用途：只作内部占位 / 中间产物的物品。RSC 版对同名配置项就是这个语义。
+        //
+        // 注意：分组页面是 Slimefun 按 getItems() 顺序自动排版的，
+        // 所以「隐藏」等于该位置不再占格 —— 想让界面留白不能靠隐藏物品实现。
+        if (s.getBoolean("hidden", false)) {
+            try {
+                g.remove(item);
+            } catch (Throwable t) {
+                TT.log("隐藏物品 " + effId + " 从分组移除失败: " + t);
+            }
+        }
         return true;
     }
 }

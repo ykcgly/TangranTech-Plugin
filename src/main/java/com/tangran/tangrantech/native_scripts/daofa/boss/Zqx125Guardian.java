@@ -14,7 +14,6 @@ import org.bukkit.entity.Item;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.Skeleton;
 import org.bukkit.inventory.ItemStack;
-import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.scheduler.BukkitTask;
 import org.bukkit.util.Vector;
@@ -228,11 +227,11 @@ public final class Zqx125Guardian implements BossGuardian {
                 var equip = skeleton.getEquipment();
                 if (equip != null) {
                     ItemStack head = BossGuardianSkin.head(id(), null, null);
-                    equip.setHelmet(head);
-                    equip.setChestplate(trimmed(Material.DIAMOND_CHESTPLATE));
-                    equip.setLeggings(trimmed(Material.DIAMOND_LEGGINGS));
-                    equip.setBoots(trimmed(Material.DIAMOND_BOOTS));
-                    equip.setItemInMainHand(new ItemStack(Material.BOW, 1));
+                    equip.setHelmet(BossFx.safeGear(head, "护法头颅"));
+                    equip.setChestplate(BossFx.safeGear(trimmed(Material.DIAMOND_CHESTPLATE), "护法胸甲"));
+                    equip.setLeggings(BossFx.safeGear(trimmed(Material.DIAMOND_LEGGINGS), "护法护腿"));
+                    equip.setBoots(BossFx.safeGear(trimmed(Material.DIAMOND_BOOTS), "护法靴子"));
+                    equip.setItemInMainHand(BossFx.safeGear(new ItemStack(Material.BOW, 1), "护法弓"));
                     equip.setHelmetDropChance(0.0f);
                     equip.setChestplateDropChance(0.0f);
                     equip.setLeggingsDropChance(0.0f);
@@ -288,22 +287,20 @@ public final class Zqx125Guardian implements BossGuardian {
         }
     }
 
-    /** 钻石甲 + 武装纹理（原脚本 {@code createGuardianTrimmedArmor}）。 */
+    /**
+     * <b>不再打盔甲纹饰</b>（原实现用 QUARTZ + SILENCE / EMERALD + RIB）。
+     *
+     * <p>原因：本服跑 1.21.11，但装了 {@code ViaVersion/ViaBackwards/ViaRewind}，
+     * 客户端版本可能比服务端旧。盔甲纹饰是一个<b>引用注册表项</b>的物品组件
+     * （{@code trim.pattern = minecraft:silence}），而 {@code SILENCE} 到 1.21.5 才加入。
+     * 老客户端不认识这个注册表项 ⇒ 收到含它的 {@code clientbound/minecraft:set_equipment}
+     * 直接抛 {@code DecoderException} 断线。
+     *
+     * <p>该包只在实体被<b>重新追踪</b>时下发，所以症状是「Boss 战传送时被踢」，
+     * 与传送逻辑无关。纹饰纯装饰、不影响属性，去掉是代价最小的修法。</p>
+     */
     private static ItemStack trimmed(Material material) {
-        try {
-            ItemStack item = new ItemStack(material, 1);
-            ItemMeta meta = item.getItemMeta();
-            // 1.21 起没有 TrimArmorMeta：武装纹理是 ArmorMeta 上的 setTrim(ArmorTrim)
-            if (meta instanceof org.bukkit.inventory.meta.ArmorMeta armor) {
-                armor.setTrim(new org.bukkit.inventory.meta.trim.ArmorTrim(
-                        org.bukkit.inventory.meta.trim.TrimMaterial.QUARTZ,
-                        org.bukkit.inventory.meta.trim.TrimPattern.SILENCE));
-            }
-            item.setItemMeta(meta);
-            return item;
-        } catch (Throwable t) {
-            return new ItemStack(material, 1);
-        }
+        return new ItemStack(material, 1);
     }
 
     private Location arenaCenterOr(Location fallback) {

@@ -40,9 +40,13 @@ import org.bukkit.util.Vector;
  * <ul>
  *   <li>在同层半径 4 内的每个发射器上方 1 格掉落一份「配料」展示物（无重力、不可拾取、速度归零）；</li>
  *   <li>在核心正上方 5 格处生成产物的 {@link ItemDisplay}（多个产物按 0.4 格横向错开）；</li>
- *   <li>每 20 刻对 10 格内玩家播 {@code entity.enderman.teleport} + {@code entity.allay.hurt}；</li>
- *   <li>每 2 刻从每个配料位置到核心画一条抛物线附魔粒子；</li>
- *   <li>机器停转（或兜底计时到）时统一清除上述实体，并播一次 {@code block.lava.pop}。</li>
+ *   <li>每 80 刻（4 秒）放出下一份配料（8 份依次落在 0/4/8/…/28 秒），
+ *       同时按同一周期对 10 格内玩家播 {@code entity.enderman.teleport}
+ *       + {@code entity.allay.hurt}（沿用原脚本音色）；</li>
+ *   <li>每 4 刻从每个配料位置到核心上方 5 格（神明化合物）画一条细抛物线附魔粒子，
+ *       每条曲线 17 个采样点、每点 1 个粒子，共 8 条；</li>
+ *   <li>机器停转（第 32 秒，或兜底计时到）时统一清除上述实体，<b>此时才</b>播一次
+ *       {@code block.lava.pop} 岩浆冒泡音。</li>
  * </ul>
  *
  * <p>与原脚本的两处必要适配（已在方法内注明）：</p>
@@ -68,12 +72,59 @@ public final class FirstChapterAltarScript implements NativeLifecycleScript {
     /** 围绕核心搜索发射器的半径（仅同层）。 */
     private static final int DISPENSER_RADIUS = 4;
 
-    /** 配料掉落的时间间隔（刻），同时也是音效间隔。 */
-    private static final int INTERVAL = 20;
-    /** 观察者轮询周期（刻）。 */
-    private static final int WATCH_PERIOD = 5;
-    /** 粒子绘制周期（刻）。 */
-    private static final int PARTICLE_PERIOD = 2;
+    /**
+     * 配料展示 + 悦灵音效的间隔（刻）。80 刻 = 4 秒。
+     *
+     * <p>一次仪式 = 64 粘液刻 = 32 秒，与
+     * {@code super_multi_block_machines.yml} 里 {@code TR_CZJT_RECIPE.seconds: 16}
+     * 对齐（链路：seconds → Recipes tick = ×2 → MachineRecipe 构造再 ×2 = getTicks()，
+     * 即 getTicks() = seconds×4 = 64 粘液刻；真实时长 = getTicks()×0.5 秒 = 32 秒）。
+     * 第 64 粘液刻由 {@link Animation#finish()} 播一次岩浆冒泡音并收尾。</p>
+     */
+    private static final int INTERVAL = 80;
+    /**
+     * 观察者轮询周期（刻）。
+     *
+     * <p>配料展示完全由机器进度驱动，本周期只决定「采样粒度」：2 刻 = 0.1 秒，
+     * 足以把触发点压到 1 粘液刻以内（原来 5 刻会有 ±0.25 秒抖动）。</p>
+     */
+    private static final int WATCH_PERIOD = 2;
+
+    /**
+     * 1 个「进度单位」等于多少游戏刻。
+     *
+     * <p>{@code CraftingOperation.getProgress()/getTotalTicks()} 的单位就是「粘液刻」：
+     * {@code getTotalTicks()} = yml 的 seconds × 2，而 1 粘液刻 = 0.5 秒 = 10 游戏刻。
+     * 所以 32 秒的仪式 → getTotalTicks()=64 → 64 × 10 = 640 游戏刻 = 32 秒。</p>
+     *
+     * <p><b>曾写成 5</b>：那样兜底只等到 16.75 秒，会在第 5 份配料刚出来时
+     * 就清场并播岩浆声，后 3 份无人收尾（实机 11-28 报的现象）。</p>
+     */
+    private static final int GAME_TICKS_PER_PROGRESS_UNIT = 10;
+
+    /**
+     * 连续多少拍读不到操作才判定「机器真的停了」。
+     *
+     * <p>机器中途会短暂 `op == null`（输出槽满、结构自愈重扫、两轮之间的空隙）。
+     * 原来一拍读不到就 {@code finish()}，会把已经展示出来的配料和粒子全部清空，
+     * 且清空后若进度已过 {@link #ROUND_START_MAX_PROGRESS} 就不再重建动画 ——
+     * 表现为「跑到一半前面几个展示物消失、后面也不再出现」。
+     * 10 拍 × {@link #WATCH_PERIOD}=2 刻 = 20 刻 ≈ 1 秒，足以跨过这类抖动。</p>
+     */
+    private static final int GAP_TOLERANCE_POLLS = 10;
+
+    /** 进度回退超过这个量 → 判定为「上一轮结束、下一轮开始」。 */
+    private static final int ROUND_RESET_GAP = 8;
+
+    /** 轮询时进度已超过此值 → 视为中途挂载，不补一段从 0 开始的突兀动画。 */
+    private static final int ROUND_START_MAX_PROGRESS = 20;
+    /**
+     * 粒子绘制周期（刻）。
+     *
+     * <p>4 刻 = 每秒重绘 5 次。原来写 2 刻（每秒 10 次）再叠加「每点 2 个粒子」，
+     * 8 条抛物线会糊成一团，看不出是 8 条独立的弧线。</p>
+     */
+    private static final int PARTICLE_PERIOD = 4;
     /** 音效可及半径（格）。 */
     private static final double SOUND_RADIUS = 10.0;
 
@@ -225,7 +276,12 @@ public final class FirstChapterAltarScript implements NativeLifecycleScript {
     private static Item spawnMaterialDrop(World world, Location loc, ItemStack stack) {
         if (stack == null) return null;
         try {
-            Item item = world.dropItem(loc, stack.clone());
+            // 只作视觉占位：强制 1 个。配方里 amount: 2 时直接 clone 会掉出「一叠 2 个」，
+            // 原版渲染成两个错开的物品模型，玩家会看成「一次展示了俩份物品」。
+            // 真正的扣料由机器按配方处理，与这个展示物无关。
+            ItemStack visual = stack.clone();
+            visual.setAmount(1);
+            Item item = world.dropItem(loc, visual);
             item.setVelocity(new Vector(0, 0, 0));
             item.setGravity(false);
             item.setPickupDelay(NEVER_PICKUP);
@@ -248,7 +304,8 @@ public final class FirstChapterAltarScript implements NativeLifecycleScript {
                 double z = from.getZ() + dz * t;
                 double y = from.getY() + dy * t
                         + PARABOLA_HEIGHT * Math.sin(Math.PI * t);
-                world.spawnParticle(ENCHANT_PARTICLE, new Location(world, x, y, z), 2);
+                // 每点只出 1 个粒子：8 条曲线各 17 个点，肉眼才分得清是「8 条细抛物线」
+                world.spawnParticle(ENCHANT_PARTICLE, new Location(world, x, y, z), 1);
             }
         } catch (Throwable ignored) {
             // 粒子失败不影响主流程
@@ -290,7 +347,21 @@ public final class FirstChapterAltarScript implements NativeLifecycleScript {
         final Location centerLoc;
         final List<Entity> spawned = new ArrayList<>();
         final List<Location> active = new ArrayList<>();
-        BukkitTask soundTask;
+
+        // ---- 配料展示：跟着机器进度走，不用固定定时器 ----
+        /** 本轮配料（顺序 = 发射器顺序）。 */
+        ItemStack[] ingredients = new ItemStack[0];
+        /** 本轮发射器位置，与 ingredients 一一对应。 */
+        List<Location> dispensers = new ArrayList<>();
+        /** 一共几份配料。 */
+        int count;
+        /** 已经展示到第几份。 */
+        int revealed;
+        /** 上一次采样到的机器进度（用于识别新一轮）。 */
+        int lastProgress;
+        /** 本轮的总进度值（getTotalTicks()），用于判断「是否已正常走到终点」。 */
+        int totalProgress;
+
         BukkitTask particleTask;
         BukkitTask fallbackTask;
         volatile boolean cancelled;
@@ -302,12 +373,56 @@ public final class FirstChapterAltarScript implements NativeLifecycleScript {
             this.centerLoc = centerLoc;
         }
 
+        /**
+         * 按机器进度推进配料展示：<b>纯比例推进</b>。
+         *
+         * <p>把整轮进度等分成 count 份，进度进入第 k 段就放第 k 份。
+         * 不依赖「1 单位等于几秒」——机器跑 32 秒还是 64 秒，节奏都是 1/8、2/8…8/8。</p>
+         *
+         * <p>用「第 k 段已经开始了」判（{@code (progress-1)*count/total + 1}），
+         * 第一次特效在进度刚起步就出现，玩家右键后有即时反馈。</p>
+         */
+        synchronized void syncProgress(int progress) {
+            // 已收尾/已取消的动画绝不能再放料：否则新生成的展示物没人清
+            if (finished || cancelled) return;
+            if (count <= 0 || progress <= 0 || totalProgress <= 0) return;
+            // 纯比例：把整轮进度等分成 count 份，进度一进入第 k 段就放第 k 份。
+            // 不依赖「1 单位等于几秒」——不管机器跑 32 秒还是 64 秒，节奏永远是 1/8、2/8…8/8。
+            int want = (int) Math.min(count,
+                    (long) (Math.max(0, progress - 1)) * count / totalProgress + 1);
+            while (revealed < want) {
+                revealNext();
+            }
+        }
+
+        /** 放出下一份配料（粒子弧线随之多一条），并在同一瞬间播音效。 */
+        private void revealNext() {
+            if (finished || cancelled) return;
+            if (revealed >= count) return;
+            int index = revealed;
+            revealed++;
+            try {
+                Location dLoc = dispensers.get(index);
+                Location matLoc = new Location(world,
+                        dLoc.getX() + 0.5, dLoc.getY() + 1.0, dLoc.getZ() + 0.5);
+                Item item = spawnMaterialDrop(world, matLoc, ingredients[index]);
+                if (item != null) {
+                    spawned.add(item);
+                    active.add(matLoc);
+                }
+                // 音效与特效同一瞬间（沿用原脚本音色）
+                playSoundNearby(world, coreLoc, "entity.enderman.teleport", 1.0f, 1.0f, SOUND_RADIUS);
+                playSoundNearby(world, coreLoc, "entity.allay.hurt", 1.0f, 1.0f, SOUND_RADIUS);
+            } catch (Throwable ignored) {
+                // 单份失败不影响其余
+            }
+        }
+
         /** 收尾：停掉全部任务、清除全部实体、播收束音效。幂等。 */
         synchronized void finish() {
             if (finished) return;
             finished = true;
             cancelled = true;
-            cancel(soundTask);
             cancel(particleTask);
             cancel(fallbackTask);
             for (Entity e : spawned) {
@@ -350,36 +465,25 @@ public final class FirstChapterAltarScript implements NativeLifecycleScript {
         // 原脚本这里对 getTotalTicks() 又乘了一次 interval，那是因为 RSC 返回的
         // 是「秒」；Slimefun 的 CraftingOperation 返回的就是刻，重复乘 20 会把兜底
         // 拖到配方时长的 20 倍，故此处不再缩放。
-        int totalTicks = 0;
+        int totalSfTicks = 0;
         try {
-            if (op != null) totalTicks = op.getTotalTicks();
+            if (op != null) totalSfTicks = op.getTotalTicks();
         } catch (Throwable ignored) {
             // 用推算值
         }
-        if (totalTicks <= 0) {
-            totalTicks = Math.max(count, 1) * INTERVAL;
-        }
-        final int fallbackDelay = totalTicks + FALLBACK_EXTRA_TICKS;
+        // 兜底换算成「游戏刻」：1 个进度单位 = 5 游戏刻。
+        // 拿不到配方时长时，按「配料数量 × INTERVAL」推算（INTERVAL 本身就是游戏刻）。
+        final int fallbackDelay = (totalSfTicks > 0
+                ? totalSfTicks * GAME_TICKS_PER_PROGRESS_UNIT
+                : Math.max(count, 1) * INTERVAL) + FALLBACK_EXTRA_TICKS;
 
-        // 配料：第 i 份延迟 i*20 刻掉在对应发射器上方 1 格
-        for (int i = 0; i < count; i++) {
-            final int index = i;
-            NativePluginHelper.runLater(() -> {
-                if (anim.cancelled) return;
-                try {
-                    Location dLoc = dispenserLocs.get(index);
-                    Location matLoc = new Location(world,
-                            dLoc.getX() + 0.5, dLoc.getY() + 1.0, dLoc.getZ() + 0.5);
-                    Item item = spawnMaterialDrop(world, matLoc, ingredients[index]);
-                    if (item != null) {
-                        anim.spawned.add(item);
-                        anim.active.add(matLoc);
-                    }
-                } catch (Throwable ignored) {
-                    // 单份配料失败不影响其余
-                }
-            }, (long) Math.floor(index * (double) INTERVAL));
-        }
+        anim.ingredients = ingredients;
+        anim.dispensers = dispenserLocs;
+        anim.count = count;
+        anim.totalProgress = Math.max(0, totalSfTicks);
+
+        // 配料展示改由观察者按机器进度驱动（Animation#syncProgress），
+        // 这里不再排定时任务。
 
         // 产物展示：核心上方，多个产物按 0.4 格横向居中错开
         NativePluginHelper.runLater(() -> {
@@ -398,15 +502,7 @@ public final class FirstChapterAltarScript implements NativeLifecycleScript {
             }
         }, 0L);
 
-        // 循环音效
-        anim.soundTask = Bukkit.getScheduler().runTaskTimer(
-                NativePluginHelper.javaPlugin(), () -> {
-                    if (anim.cancelled) return;
-                    playSoundNearby(world, coreLoc, "entity.enderman.teleport",
-                            1.0f, 1.0f, SOUND_RADIUS);
-                    playSoundNearby(world, coreLoc, "entity.allay.hurt",
-                            1.0f, 1.0f, SOUND_RADIUS);
-                }, 0L, INTERVAL);
+        // 音效改由每次 revealNext() 在同一瞬间播放，不再单开循环任务。
 
         // 抛物线粒子
         anim.particleTask = Bukkit.getScheduler().runTaskTimer(
@@ -421,8 +517,13 @@ public final class FirstChapterAltarScript implements NativeLifecycleScript {
                     }
                 }, 0L, PARTICLE_PERIOD);
 
-        // 兜底：机器停转时由观察者收尾，这里只防「观察者先被清掉」的漏网
-        anim.fallbackTask = NativePluginHelper.runLater(anim::finish, fallbackDelay);
+        // 兜底：机器停转时由观察者收尾，这里只防「观察者先被清掉」的漏网。
+        // 必须走 finishAnimation(key) 而不是 anim.finish()：
+        // 后者不会把动画移出 ANIMATIONS，观察者会继续在这具已收尾的动画上
+        // syncProgress → 后几份照样生成，但 finish() 已幂等，谁都清不掉它们。
+        final String animKey = locKey(coreLoc);
+        anim.fallbackTask = NativePluginHelper.runLater(
+                () -> finishAnimation(animKey), fallbackDelay);
 
         return anim;
     }
@@ -450,7 +551,8 @@ public final class FirstChapterAltarScript implements NativeLifecycleScript {
         // 本插件不存在 RSC 生成的发射器展示实体，且机器自身不会生成，
         // 因此这里不做任何删除（详见类注释第 2 条）。
 
-        final boolean[] wasActive = {false};
+        // 连续读不到操作的拍数（跨过输出槽满 / 自愈重扫这类瞬时空窗）
+        final int[] missingPolls = {0};
 
         BukkitTask task = Bukkit.getScheduler().runTaskTimer(
                 NativePluginHelper.javaPlugin(), () -> {
@@ -467,26 +569,49 @@ public final class FirstChapterAltarScript implements NativeLifecycleScript {
                         CraftingOperation op = operationAt(coreLoc);
                         boolean activeNow = op != null;
 
-                        if (activeNow && !wasActive[0]) {
-                            int progress = 0;
+                        // 当前进度（读不到就按 0）
+                        int progress = 0;
+                        if (activeNow) {
                             try {
-                                int total = op.getTotalTicks();
-                                int current = op.getProgress();
-                                if (total > 0) {
-                                    progress = (int) Math.floor(current / (double) total * 100);
-                                }
+                                progress = op.getProgress();
                             } catch (Throwable ignored) {
-                                // 保持 0，视作刚起步
+                                progress = 0;
                             }
-                            // 只在刚开始（进度 ≤10%）时起动画，避免中途右键补挂出突兀动画
-                            if (progress <= 10) {
-                                finishAnimation(key);
-                                ANIMATIONS.put(key, startAnimation(coreLoc, op));
-                            }
-                        } else if (!activeNow && wasActive[0]) {
-                            finishAnimation(key);
                         }
-                        wasActive[0] = activeNow;
+
+                        Animation running = ANIMATIONS.get(key);
+
+                        if (activeNow) {
+                            missingPolls[0] = 0;
+                            // 「新一轮」判定：还没有动画，或进度明显回退
+                            // （机器合成完一轮会立刻开下一轮，进度归零）
+                            boolean newRound = running == null
+                                    || progress + ROUND_RESET_GAP < running.lastProgress;
+                            // 中途才挂上观察者：进度已走过一小段，就不补一段从 0 开始的动画
+                            if (running == null && progress > ROUND_START_MAX_PROGRESS) {
+                                newRound = false;
+                            }
+                            if (newRound) {
+                                finishAnimation(key);
+                                running = startAnimation(coreLoc, op);
+                                ANIMATIONS.put(key, running);
+                            }
+                            if (running != null) {
+                                running.lastProgress = progress;
+                                // ★ 按进度推进配料：每 8 粘液刻一份，
+                                //   1/9/17/…/57 刻各播一次特效 + 音效
+                                running.syncProgress(progress);
+                            }
+                        } else {
+                            // 正常走到终点（第 64 刻）：立刻收尾，岩浆声不延迟
+                            boolean reachedEnd = running != null && running.totalProgress > 0
+                                    && running.lastProgress >= running.totalProgress - 2;
+                            // 否则给 1 秒容忍期，跨过输出槽满 / 自愈重扫这类瞬时空窗
+                            if (reachedEnd || ++missingPolls[0] >= GAP_TOLERANCE_POLLS) {
+                                missingPolls[0] = 0;
+                                finishAnimation(key);
+                            }
+                        }
                     } catch (Throwable ignored) {
                         // 观察者本身绝不抛异常
                     }

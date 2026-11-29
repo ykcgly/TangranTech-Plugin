@@ -1,0 +1,298 @@
+# 更新日志
+
+> **玩家视角**的更新日志在游戏内「日志」分类里（`content/items.yml` 的 `Tr_rz*` 物品，目前到 `Tr_rz23`）。
+> 本文件只记**开发者视角**的改动：改了什么文件、为什么改、有什么迁移注意。
+> 2.1.7 之前的详细技术记录见根目录 `转化报告.md`（1288 行）。
+
+格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，日期为 `年-月-日`。
+
+---
+
+## 2.1.7 补丁 — 2026-11-29
+
+> 本轮全部来自实机反馈，按「玩家看到的现象 → 根因 → 改动」记录。
+
+### 修复
+
+#### ★ Boss 战背包返还**从移植起就没生效过**
+
+`BossInventory.restore()` 第一行是 `if (!file.isFile()) return false;`，而
+`backupFile()` 落在 `<dataFolder>/addon_configs/糖然科技/BOSS战/` —— 这个位置命中
+`AddonPaths.docParts()` 的**文档库路由**，`writeJson()` 走的是 SQLite（`Store.save`），
+**磁盘上根本没有 `.json` 文件**。
+
+结果：备份写入"成功"、背包被清空，返还时永远在第一行静默返回 false。
+
+同一原因还废掉了 `beginBackup()` 里的旧备份保护（`old.isFile()` 恒 false）——
+上一轮没还的背包会被下一轮**直接覆盖**，物品永久丢失。
+
+| 位置 | 原判定 | 现判定 |
+| --- | --- | --- |
+| `restore(Player, File)` | `!file.isFile()` | `!AddonPaths.docExists(file)` |
+| `beginBackup(Player, BossState)` | `old.isFile()` | `AddonPaths.docExists(old)` |
+
+`docExists()` 是配套 API：库可用查库、否则查文件，正好覆盖「迁移期文件还在」的情况。
+
+另外把 `BossBattleScript.JoinListener.onJoin` 里的「还背包 + 清二阶段锁」从
+`if (!BossFight.isActive(p))` 里提出来，改为**无条件执行**（对齐原 `BOSS战.js` L12667-12668）。
+原来一旦战局状态因退出/重载残留在内存，`isActive` 仍为 true ⇒ 直接跳过返还。
+
+#### Boss 战传送时客户端被踢（`Failed to decode packet 'set_equipment'`）
+
+服务端**零异常**、玩家被客户端断开。根因是**盔甲纹饰**：本服 1.21.11 + ViaVersion
+（客户端 1.21.4），`trim` 组件是两个注册表项引用（`material` + `pattern`），跨版本翻译翻坏后
+客户端解不出整个 `set_equipment` 包；而该包只在实体被**重新追踪**时下发——传送正好触发。
+
+- 去掉三处纹饰：`BossFightEntry.trimmed()`、`Zqx125Guardian.trimmed()`（QUARTZ+SILENCE）、
+  `BossKatarina.katarinaArmor()`（EMERALD+RIB）。纹饰纯装饰、不影响属性。
+- 新增 `BossFx.safeGear(ItemStack, String)`：下发前消毒（空/空气/数量越界），
+  越界时修正并打 `[装备消毒]` 日志。6 个装备下发点全部改走它。
+
+> 排查记录：先怀疑过「数量 ≤ 0」，加消毒后仍被踢；用
+> `ItemStack#serializeAsBytes()` 转储字节确认三件甲只有 116~120 字节（无任何附加组件），
+> 去掉纹饰后整场不再掉线。
+
+#### 时间口径全线不一致（机器实耗是配置值的 2 倍）
+
+`MachineRecipe` / `MachineFuel` 的构造参数**本身就是「秒」**，内部做 `this.ticks = seconds * 2`
+（`javap` 实证）。移植时在调用方又乘了一次 2，导致双重转换。
+
+| 位置 | 改动 | 结果 |
+| --- | --- | --- |
+| `Recipes.readOne` | 去掉 `* 2`，`seconds` 原样传入 | `seconds:12` → 实跑 **12 秒** |
+| `GeneratorsLoader.readFuels` | `new MachineFuel(seconds, …)` | 燃料燃烧 = 配置秒数 |
+| `Recipes.readOutputs` | `setTicks(tickRate)`（生成器的 `tickRate` 本身是粘液刻） | `tickRate:10` → **5 秒** |
+| `TTRecipeMachine.produceWithoutInput` | `period = getTicks() * 10` 游戏刻 | 造物匣周期与 lore 一致 |
+
+配套：`耗时` lore 改为显示秒（`getTicks()/2`，奇数刻显示 `.5` 而不是整数除成 `0`），
+`RecipePreview` 与 `TTRecipeMachine` 同步。
+
+#### 初章祭坛特效（4 个独立问题）
+
+| 现象 | 根因 | 修法 |
+| --- | --- | --- |
+| 每次展示**两份**物品 | `dropItem(stack.clone())` 而配方 `amount: 2` | 展示物强制 `setAmount(1)`（等价原 JS 的 `asOneStack()`） |
+| 跑到一半前几个被清空 | 观察者一拍读不到 `op` 就 `finish()`，且下一拍因进度已过阈值**不重建动画** | 加 10 拍（1 秒）空窗容忍 + 「正常走到终点」才立刻收尾 |
+| 兜底计时提前一半 | `GAME_TICKS_PER_PROGRESS_UNIT` 写成 5（1 进度单位 = 1 粘液刻 = **10** 游戏刻） | 改为 10 |
+| 收尾后后 3 份无人清理 | 兜底调 `anim::finish` 而不是 `finishAnimation(key)`，动画留在表里继续放料 | 改走 `finishAnimation`，并给 `syncProgress`/`revealNext` 加 `finished` 护栏 |
+
+时间轴现为：8 份、每 4 秒一份（纯比例 1/8…8/8），第 32 秒一次性清场 + 岩浆声。
+`content/super_multi_block_machines.yml` 的祭坛 `seconds: 32`。
+
+#### 命轨织机单次工作 25 秒
+
+`AutoTaixuHubScript` 原来用「tick 调用次数 % 20」计时，依赖「每秒恰好 tick 20 次」，
+tick 频率一变实际耗时就漂移。改为墙钟节流：
+
+```java
+private static final long STEP_INTERVAL_MS = 5000L;   // 每 5 秒推进 20%
+```
+
+`PROGRESS_MAX=5` ⇒ 5 × 5 = **25 秒**一次完整工作，每次 20% 从音效池随机挑一个播放。
+
+#### 脚本机器挖掉后内容物全丢
+
+`ScriptMachineItem` 继承 `SlimefunItem` 而非 `AContainer`，而 `AContainer` 自带
+`onBlockBreak()` 的 `BlockBreakHandler`——普通 `SlimefunItem` 没有。受影响的是
+`machines.yml` 全部脚本机器（哈气收集器 6 格输出、甘霖神龛 36 格输出……）。
+
+- `ScriptMachineItem` 挂 `BlockBreakHandler`，只把 **input + output 槽**的内容并入掉落表并清槽
+  （装饰槽不碰——曾因把 status 装饰槽算进掉落，拆一次机器掉一块绿玻璃板）。
+- `NativeScript` 新增 `default void onBreak(BlockBreakEvent, BlockMenu, List<ItemStack>)`
+  钩子，默认空实现，需要清自身状态表的脚本覆写。
+
+#### 控火 `TR_KH` 的 Shift+左键打不开异火界面
+
+`ScriptItemListener` 为防误触（「挥一下糖精就吃一颗糖」）**整体丢弃左键**，
+而 `YanhuoSelectionScript` 的头注释却假设 `onUse` 能收到左键——移植时的接口断层。
+
+- `NativeScript` 新增 `default boolean wantsLeftClick() { return false; }`
+- 派发器只在脚本显式声明时放行左键；`YanhuoSelectionScript` 覆写为 `true`
+- 现有脚本一行未改，误触防护保留
+
+### 新增
+
+- **`pRFO` / `pickRandomFromOption`：从产物里随机挑 N 种**
+
+  写在 `output` / `outputs` 的下一级，与编号产物并列：
+
+  ```yaml
+  output:
+    pRFO: 2          # 从下面 4 种里随机挑 2 种
+    1: { material_type: mc, material: mossy_cobblestone, amount: 4 }
+    2: { ... }
+  ```
+
+  语义：**先**给每项掷一次 `chance`，**再**在幸存者里无放回抽 N 个；
+  不足 N 个就给几个；一个都没过 chance 则本次不产出（输入照常消耗）。
+  与 `chooseOne` **互斥**，同时写时告警并以 `pRFO` 为准。
+  实现用部分 Fisher–Yates（只随机化前 N 位），不依赖整表 shuffle。
+
+  适用范围：`recipe_machines` / `super_multi_block_machines` / `template_machines`
+  （走 `readOne`）与 `mat_generators`（走 `readOutputs`）。
+  `mb_machines`（`Map<ItemStack[], ItemStack>` 结构）与 `machines.yml`（脚本自管）不支持。
+  LogiTech 堆叠机只能表达 `chooseOne`，`pRFO:1` 等价传递、`≥2` 退化为全部产出。
+
+- **指南翻页返回：`TTNestedGroup` 记住每人停留的页码**
+
+  Slimefun 的 `openItemGroup()` 对 `FlexItemGroup` 直接调 `open(player, profile, mode)`，
+  **page 参数在这一步被丢弃**（字节码实证），所以「第 3 页进子分类 → 点返回」永远回第 1 页。
+
+  改为按玩家记 `Map<UUID, Integer> lastPage`，并加 `PlayerQuitEvent` 清理钩子（走
+  `ConcurrentHashMap.newKeySet()` 存实例、监听器只注册一次）。判据是
+  `GuideHistory#size()`：`openMainMenu` 会 `clear()`，故 size==0 视为全新进入（第 1 页），
+  `>0` 视为返回（恢复页码）。
+
+- **大型结构填充棒：支持 RSC 系超多方块**
+
+  原来只认 `TTSuperMultiBlockMachine`（糖然自己的 4 台）。参照原 `大型结构填充.js` 补回
+  RSC 分支，**全程反射**（不 import 任何 RSC 类，没装 RSC 的服静默跳过）：
+
+  `SuperMultiBlockManager.getCoreStorage()` → `SuperMultiBlock` → `getLocations()` /
+  `getPart()` / `isFormedCached()` / `buildMultiBlock(player)`；部件的 `target` / `blockData`
+  （protected）沿继承链 `getDeclaredField` 读取。
+
+  顺序照搬原脚本：**先自己摆实体方块，再调 `buildMultiBlock` 写粘液数据**
+  （RSC 对 `SlimefunMultiBlockPart` 只写数据、从不 `setType`，反过来会得到"能成型但方块是空气"）。
+
+  不支持 `MultiBlockMultiBlockPart`（嵌套多方块）与 `CustomMultiBlockPart`（脚本定义），
+  回执里如实说明。
+
+- **`mob_drops.yml` 的刷怪蛋 lore 自动生成**
+
+  `MobDropsLoader.namedEgg(entity, chance)` 在中间那颗刷怪蛋上写
+  `&f击杀后有 &6{N}% &f概率掉落`，N 直接取 `chance` 字段（改掉率不必再改文本）。
+
+### 移除
+
+- 当天改动产生的死代码：`GAME_TICKS_PER_SLIMEFUN_TICK`、`STEP_SLIMEFUN_TICKS`、
+  `Animation.progressPerSfTick`、`AutoTaixuHubScript` 的 `AGE`/`PERIOD`/`step()`、
+  `StorageSpaceScript.slimefunItemButton`（3 处调用已改 `skullButton`）。
+- 今天改过的文件里 **15 个无用 import**（`TTRecipe`、`BossBattleScript`、`BossEventRules`、
+  `BossFightEntry`、`BossKatarina`、`BossPhaseThreeFour`、`BossPhaseTwo`、`BossTwin`、
+  `Zqx125Guardian`）。
+
+### 迁移注意
+
+1. **所有机器的实际耗时变成配置值的 1/2**（之前被双重 ×2 拖成 2 倍）。
+   `seconds:12` 现在真的跑 12 秒，guide 里也显示 12 秒。
+2. **造物匣的 `tickRate` 是粘液刻**：`tickRate:10` = 5 秒。旧行为是 1 秒，节奏整体变慢，
+   需要的话按 `目标秒数 × 2` 重新配。
+3. **Boss 装备外观变化**：三处盔甲纹饰已移除（纯装饰）。
+4. **Boss 战背包返还已修复**：升级前若有玩家背包"卡住"，其备份仍在 SQLite 里，
+   该玩家下次进服会自动返还（`restoreOrphans` 启动扫描 + 加入事件）。
+5. `pRFO` 与 `chooseOne` 不能同时写。
+
+### 构建
+
+```
+gradlew build --no-daemon --console=plain
+BUILD SUCCESSFUL
+产物：build\libs\TangranTech-2.1.7-standalone.jar
+```
+
+---
+
+## 2.1.7 — 2026-11-28
+
+当前 `build.gradle.kts` / `plugin.yml` 里的版本号：`2.1.7-standalone`。
+
+### 移除
+
+- **`content/items.yml`：删除 `Tr_zwf`**
+  初章材料组（`Tr_czcl`）里的空白玻璃板占位物品（`name: ' '` + 无 lore + `placeable: false`）。
+  它原本的作用是在物品列表里插一个"看起来是空的格子"制造间隔。全项目扫过 `.yml` / `.java` / `.json` / `.md`，
+  **除自身定义外零引用**（无配方、无 `menus.yml` 引用、无脚本），删除不影响任何玩法。
+  原注释记录的坑（`item_group` 曾误写成 `Tr_jcwzhq`，那是 `type: button`，会抛
+  `You cannot add items to a FlexItemGroup!` 导致注册被跳过）随该物品一并移除。
+
+- **`content/groups.yml`：删除 `Tr_cdtl`「菜单头颅」分组**
+  `type: seasonal` / `month: 7` 的隐藏分组，只为承载下面三个假物品而存在。
+
+- **`content/items.yml`：删除 `Tr_洞天福地` / `Tr_福地生珍` / `Tr_灵圃`**
+  三个 `material_type: skull_hash` 的假物品，作用是给储物空间的三个菜单按钮提供头颅贴图。
+
+  > **为什么要删**：RSC 版 JS 无法直接给头颅设纹理（旧 `skullItem()` 走 NMS 反射
+  > `CraftMetaSkull`，1.21 已失效），只能建假物品再按 sfid 引用。原生化后可以直接用
+  > dough 的 `PlayerSkin.fromBase64` + `PlayerHead.getItemStack` 造头颅，不需要这套中转。
+
+### 新增
+
+- **`ItemsLoader`：支持 `hidden: true` 字段**
+  物品照常注册（`SlimefunItem.getById` 查得到、可参与配方、可被其它配置引用），
+  但注册后从所属分组的物品列表里移除（`ItemGroup#remove`），玩家在指南界面看不到它。
+
+  ```yaml
+  Tr_某个物品:
+    item_group: Tr_czcl
+    item: ...
+    hidden: true      # 注册但不进分组显示
+  ```
+
+  适用场景：纯中间产物、内部占位物品、只给脚本用的物品。
+
+  > ⚠️ **注意**：分组页面是 Slimefun 按 `getItems()` 顺序**自动排版**的，
+  > 所以"隐藏"等于该位置**不再占格**，后面的物品会往前顺移。
+  > 想让界面**留白**不能靠隐藏物品实现 —— 那需要自绘菜单（`menus.yml` 固定槽位）。
+
+### 修复
+
+- **`StorageSpaceScript`：三处菜单按钮改用 base64 直接造头颅**
+  受影响的三处：
+
+  | 位置 | 按钮 | 原实现 | 现实现 |
+  | --- | --- | --- | --- |
+  | `buildMainMenu` · `FUDI_MAIN_SLOT` | 洞天福地 | `slimefunItemButton("TR_洞天福地", …)` | `skullButton(SKULL_DONGTIAN, …)` |
+  | `buildDongtianMenu` · `FUDI_CATEGORY_SLOT` | 福地生珍 | `slimefunItemButton("TR_福地生珍", …)` | `skullButton(SKULL_FUDI_SHENGZHEN, …)` |
+  | `buildDongtianMenu` · `LINGPU_BUTTON_SLOT` | 灵圃 | `slimefunItemButton("TR_灵圃", …)` | `skullButton(SKULL_LINGPU, …)` |
+
+  具体改动：
+  - 新增 import：`...libraries.dough.skins.PlayerHead`、`PlayerSkin`
+  - 新增 3 个 `private static final String SKULL_*` 常量（值与原先那三个假物品**完全一致**）
+  - 新增 `skullButton(String base64, String name, List<String> loreLines)`，
+    与既有的 `slimefunItemButton()` 并列；纹理解析失败时回落 `Material.PLAYER_HEAD`，
+    保证按钮仍可见可点
+  - 3 处调用点改为传常量
+
+  路径与 `load/Read.java` 处理 `material_type: skull_base64` 用的是同一套 API，
+  不涉及 NMS 反射，1.21.x 下正常。
+
+- **`gradle.properties`：`org.gradle.java.home` 改成本机 JDK**
+  原来指向作者机器的 `C:/Program Files/Zulu/zulu-21`，在别的机器上直接报
+  `Java home supplied is invalid`，`一键构建.bat` 无法使用。
+  已改为 `C:/Program Files/Java/jdk-21.0.12`（文件注释本就写明「换机器时改这一行」）。
+
+  > 换机器/换 JDK 时记得同步改这一行；或者删掉该行改用 `JAVA_HOME` 环境变量。
+
+### 迁移注意
+
+- 服务器上若已有玩家持有 `TR_ZWF`（原 `recipe_type: NULL`，正常玩法拿不到，只可能是
+  `/sf give` 发过），升级后该物品会变成"未知物品"。风险很低，但升级前可以先查一遍背包。
+- 三个菜单按钮的**显示效果不变**（同一份 base64 纹理），只是不再依赖假物品。
+  若按钮变成 Steve 头或普通玩家头颅，说明 `PlayerSkin.fromBase64` 解析失败，
+  看启动日志有没有 `Failed to load skin` 之类。
+
+### 构建
+
+```
+gradlew build --no-daemon --console=plain
+BUILD SUCCESSFUL
+产物：build\libs\TangranTech-2.1.7-standalone.jar（无需再复制，直接部署到 server\plugins\）
+```
+
+`compileJava` 8 个警告均为既有的过时 API（`GameRule.DO_*`、`AbstractArrow#setKnockbackStrength`），
+与本次改动无关。
+
+---
+
+## 历史版本
+
+2.1.7 之前的版本没有独立 changelog，改动记录散见 `转化报告.md`，按章节/批次组织：
+
+| 章节 | 内容 |
+| --- | --- |
+| 三 | 脚本移植进度（32 / 32 已接入） |
+| 四 | 本轮修掉的真实缺陷 |
+| 六 | 1.21.x API 适配清单（javap 实测） |
+| 九 | 堆叠机 / BOSS战 的类拆分方案与各批次落地记录 |
+| 十一 | 静态检查 · 性能审查 · 界面审计 · 结构整理（含指南渲染的多轮实机修复） |

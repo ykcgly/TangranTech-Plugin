@@ -72,9 +72,15 @@ public class TTSuperMultiBlockMachine extends TTRecipeMachine {
     /** RSC 行为开关。 */
     public SuperFlags flags() { return flags; }
 
-    /** 超多方块机器打开运行期诊断（排查成形/匹配/电力）。 */
+    /**
+     * 运行期诊断开关（排查成形/匹配/电力时把 false 改成 true）。
+     *
+     * <p>打开后每方块每 100 tick 会打一条 {@code [机器诊断v2]} 日志，
+     * 说明「有输入但无配方命中」的逐条原因。日常运行**保持 false**，
+     * 否则 TR_HTY / TR_CJHNSCYQ 这类长期有杂物残留的机器会持续刷屏。</p>
+     */
     @Override
-    protected boolean diagEnabled() { return true; }
+    protected boolean diagEnabled() { return false; }
 
     /** 结构（层/行/列字符 token）。 */
     public List<List<List<String>>> getStructure() { return structure; }

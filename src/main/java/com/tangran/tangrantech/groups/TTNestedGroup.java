@@ -7,8 +7,17 @@ import io.github.thebusybiscuit.slimefun4.core.guide.SlimefunGuideMode;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import io.github.thebusybiscuit.slimefun4.implementation.guide.SurvivalSlimefunGuide;
 import io.github.thebusybiscuit.slimefun4.utils.ChestMenuUtils;
+import com.tangran.tangrantech.TT;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import org.bukkit.Bukkit;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.Listener;
+import org.bukkit.event.player.PlayerQuitEvent;
 import me.mrCookieSlime.CSCoreLibPlugin.general.Inventory.ChestMenu;
 import org.bukkit.ChatColor;
 import org.bukkit.Material;
@@ -56,9 +65,60 @@ public class TTNestedGroup extends NestedItemGroup {
     private final String title;
     private final List<Entry> entries = new ArrayList<>();
 
+    /**
+     * 每个玩家在本组最后停留的页码。
+     *
+     * <p><b>为什么必须自己记</b>：Slimefun 的 {@code SurvivalSlimefunGuide#openItemGroup}
+     * 对 {@code FlexItemGroup} 直接调 {@code flex.open(player, profile, mode)}——
+     * <b>page 参数在这一步被丢弃</b>（字节码实证：{@code instanceof FlexItemGroup} 分支
+     * 只传三个参数）。而 {@code GuideHistory.goBack()} 走的正是
+     * {@code openItemGroup(profile, group, entry.getPage())}，
+     * 所以「在第 3 页进入子分类 → 点返回」时，页码在到达 {@link #open} 之前就没了，
+     * 表现为永远回到第 1 页。页码只能由本类按玩家记住。</p>
+     *
+     * <p>只有「从别处返回」才恢复页码；从主菜单全新进入仍是第 1 页
+     * （判据：{@code openMainMenu} 会 {@code history.clear()}，
+     * 所以 {@code open} 时 history 为空即为全新进入）。条目变少时由
+     * {@link #openPage} 自动钳制到有效范围。</p>
+     */
+    private final Map<UUID, Integer> lastPage = new ConcurrentHashMap<>();
+
+    /** 全部实例：页码表是实例字段，退出清理需要遍历所有已注册的组。 */
+    private static final Set<TTNestedGroup> INSTANCES = ConcurrentHashMap.newKeySet();
+
+    /** 退出清理监听器是否已注册（幂等）。 */
+    private static volatile boolean quitHookRegistered;
+
+    /**
+     * 注册「玩家退出时清掉页码记录」的监听器（幂等，多实例共享一个监听器）。
+     *
+     * <p>{@link #lastPage} 每访问过一个玩家就留一条，长期运行会随玩家数缓慢增长；
+     * 玩家退出后其 UUID 不会再出现在本组页面里，直接丢掉即可。
+     * 注册失败（插件未就绪）只记一条日志，不影响翻页功能本身。</p>
+     */
+    private static synchronized void registerQuitHook() {
+        if (quitHookRegistered) return;
+        quitHookRegistered = true;
+        try {
+            Bukkit.getPluginManager().registerEvents(new Listener() {
+                @EventHandler
+                public void onQuit(PlayerQuitEvent e) {
+                    UUID id = e.getPlayer().getUniqueId();
+                    for (TTNestedGroup g : INSTANCES) {
+                        g.lastPage.remove(id);
+                    }
+                }
+            }, TT.plugin);
+        } catch (Throwable t) {
+            TT.log("[翻页] 退出清理监听器注册失败（页码记录将长期保留）: " + t);
+        }
+    }
+
     public TTNestedGroup(NamespacedKey key, ItemStack display, int tier, String title) {
         super(key, display, tier);
         this.title = title;
+        INSTANCES.add(this);
+        registerQuitHook();
     }
 
     /** 追加一个页面条目（GroupLoader 按 yml 顺序调用；tier 为排序键）。 */
@@ -74,7 +134,19 @@ public class TTNestedGroup extends NestedItemGroup {
 
     @Override
     public void open(Player p, PlayerProfile profile, SlimefunGuideMode mode) {
-        openPage(p, profile, mode, 1);
+        int page = 1;
+        try {
+            // 判据来自 Slimefun 字节码：openMainMenu 会 history.clear()。
+            //   size == 0 → 从主菜单全新进入 → 第 1 页
+            //   size > 0  → 由 goBack 回来（父级条目仍在）→ 恢复上次停留的页
+            if (profile.getGuideHistory().size() > 0) {
+                Integer last = lastPage.get(p.getUniqueId());
+                if (last != null) page = last;
+            }
+        } catch (Throwable ignored) {
+            // 读不到历史就按第 1 页
+        }
+        openPage(p, profile, mode, page);
     }
 
     private void openPage(Player p, PlayerProfile profile, SlimefunGuideMode mode, int page) {
@@ -84,6 +156,8 @@ public class TTNestedGroup extends NestedItemGroup {
         int validCount = sorted.size();
         int pages = Math.max(1, (validCount + PER_PAGE - 1) / PER_PAGE);
         final int pg = Math.max(1, Math.min(pages, page));
+        // 记住实际停留的页：Slimefun 不给 open() 传页码，返回时靠这里恢复
+        lastPage.put(p.getUniqueId(), pg);
 
         try {
             profile.getGuideHistory().add(this, pg);

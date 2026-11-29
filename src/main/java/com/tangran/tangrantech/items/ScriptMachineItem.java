@@ -8,9 +8,11 @@ import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItemStack;
 import io.github.thebusybiscuit.slimefun4.api.recipes.RecipeType;
 import io.github.thebusybiscuit.slimefun4.core.attributes.EnergyNetComponent;
+import io.github.thebusybiscuit.slimefun4.core.handlers.BlockBreakHandler;
 import io.github.thebusybiscuit.slimefun4.core.networks.energy.EnergyNetComponentType;
 import io.github.thebusybiscuit.slimefun4.utils.ChestMenuUtils;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -20,6 +22,7 @@ import me.mrCookieSlime.Slimefun.api.inventory.BlockMenu;
 import me.mrCookieSlime.Slimefun.api.inventory.BlockMenuPreset;
 import org.bukkit.Material;
 import org.bukkit.block.Block;
+import org.bukkit.event.block.BlockBreakEvent;
 import org.bukkit.inventory.ItemStack;
 
 /**
@@ -55,6 +58,16 @@ public class ScriptMachineItem extends SlimefunItem implements EnergyNetComponen
         this.input = input;
         this.output = output;
         createPreset(this, getInventoryTitle(), this::constructMenu);
+        // 挖掉机器时把槽里的物品还给玩家。
+        // 本类继承 SlimefunItem 而非 AContainer：AContainer 自带 onBlockBreak() 的
+        // BlockBreakHandler（字节码实证），而普通 SlimefunItem 没有，不补这一段的话
+        // 哈气收集器 / 甘霖神龛这类「产物全堆在输出槽」的机器一挖就空。
+        addItemHandler(new BlockBreakHandler(false, false) {
+            @Override
+            public void onPlayerBreak(BlockBreakEvent event, ItemStack tool, List<ItemStack> drops) {
+                collectBreakDrops(event, drops);
+            }
+        });
         // tick: false 的机器（如注能器——纯投放物交互，没有任何每刻逻辑）
         // 不进 Slimefun 的 tick 周期，省一份每刻调度
         if (tick) installTicker();
@@ -96,6 +109,50 @@ public class ScriptMachineItem extends SlimefunItem implements EnergyNetComponen
      * <p>{@code inv} 允许为 {@code null}：只对 {@link NativeScript#needsMenu()} 为
      * {@code false} 的脚本才会这样调用，它们自己知道不需要菜单。</p>
      */
+    /**
+     * 把输入/输出槽里的物品并入掉落表，并把槽位清空。
+     *
+     * <p>只碰 {@link #input} 与 {@link #output}：{@code menus.yml} 里的装饰物（背景玻璃板、
+     * 状态板等）属于界面模板，不该当玩家物品掉出来——历史上曾把 status 装饰槽算进掉落，
+     * 结果每拆一台机器就掉一块绿玻璃板。</p>
+     *
+     * <p>清空是必要的：Slimefun 随后会销毁该方块的 {@code BlockMenu}，若不清，
+     * 万一有其它路径也读这份菜单就会重复掉落。</p>
+     */
+    private void collectBreakDrops(BlockBreakEvent event, List<ItemStack> drops) {
+        BlockMenu menu;
+        try {
+            menu = me.mrCookieSlime.Slimefun.api.BlockStorage
+                    .getInventory(event.getBlock().getLocation());
+        } catch (Throwable t) {
+            return;
+        }
+        if (menu == null) return;
+
+        Set<Integer> slots = new HashSet<>();
+        for (int s : input) slots.add(s);
+        for (int s : output) slots.add(s);
+        for (int s : slots) {
+            try {
+                ItemStack it = menu.getItemInSlot(s);
+                if (it == null || it.getType().isAir()) continue;
+                drops.add(it.clone());
+                menu.replaceExistingItem(s, null);
+            } catch (Throwable ignored) {
+                // 单槽失败不影响其余
+            }
+        }
+
+        // 脚本私有的收尾（清状态表等）；不得重复掉落同一批物品
+        if (script != null) {
+            try {
+                script.onBreak(event, menu, drops);
+            } catch (Throwable t) {
+                TT.log("脚本 " + script.getClass().getSimpleName() + " onBreak 出错: " + t);
+            }
+        }
+    }
+
     public void tickBlock(Block b, BlockMenu inv) {
         if (script == null) return;
         try {

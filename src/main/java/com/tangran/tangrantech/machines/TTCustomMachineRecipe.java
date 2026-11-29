@@ -50,6 +50,10 @@ public final class TTCustomMachineRecipe extends MachineRecipe {
         for (int i = 0; i < in.length; i++) {
             if (r.isNoConsume(i)) noConsume.add(i);
         }
-        return new TTCustomMachineRecipe(Math.max(0, r.getTicks()), in, out, chances, noConsume, r.isChooseOne());
+        // LogiTech 只认 chooseOneIfHas，表达不了「随机 N 个」：
+        // pRFO=1 等价 chooseOne，如实传递；N>1 时只能退回「全部产出」语义。
+        boolean chooseOneForLogi = r.isChooseOne() || r.pickCount() == 1;
+        return new TTCustomMachineRecipe(Math.max(0, r.getTicks()), in, out, chances, noConsume,
+                chooseOneForLogi);
     }
 }

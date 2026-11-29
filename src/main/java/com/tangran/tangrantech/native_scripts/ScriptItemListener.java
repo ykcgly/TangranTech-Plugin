@@ -21,24 +21,35 @@ public final class ScriptItemListener implements Listener {
 
     @EventHandler(priority = EventPriority.NORMAL, ignoreCancelled = false)
     public void onInteract(PlayerInteractEvent e) {
-        // 只放行右键：Bukkit 对左键空挥 / 开始挖矿 / 踩踏耕地也派发本事件，
-        // 不过滤会让「挥一下糖精就吃一颗糖」这类误触发生（多个脚本的 onUse 自身不校验 action）。
+        // 左键默认不放行：Bukkit 对左键空挥 / 开始挖矿 / 踩踏耕地也派发本事件，
+        // 而多数脚本的 onUse 不校验 action，放行会让「挥一下糖精就吃一颗糖」这类误触发生。
+        // 只有显式声明 NativeScript#wantsLeftClick 的脚本才收左键
+        // （异火核心 TR_KH 的「Shift + 左键切换异火」）。
         Action action = e.getAction();
-        if (action != Action.RIGHT_CLICK_AIR && action != Action.RIGHT_CLICK_BLOCK) return;
+        boolean right = (action == Action.RIGHT_CLICK_AIR || action == Action.RIGHT_CLICK_BLOCK);
+        boolean left = (action == Action.LEFT_CLICK_AIR || action == Action.LEFT_CLICK_BLOCK);
+        if (!right && !left) return;
 
         ItemStack item = e.getItem();
         if (item != null && !item.getType().isAir()) {
             SlimefunItem sf = SlimefunItem.getByItem(item);
             if (sf instanceof ScriptItem scriptItem) {
-                scriptItem.onRightClick(e);
-                return;
+                boolean wantsLeft = scriptItem.getScript() != null
+                        && scriptItem.getScript().wantsLeftClick();
+                if (right || wantsLeft) {
+                    scriptItem.onRightClick(e);
+                    return;
+                }
             }
-            if (sf instanceof ScriptMachineItem machine) {
+            if (right && sf instanceof ScriptMachineItem machine) {
                 // 手持同类机器物品右键 = 「放置」动作，交给 Slimefun 处理；
                 // 但仍往下走一次方块派发：脚本自己会用 isCancelled / 材质判定决定理不理
                 machine.onRightClick(e);
             }
         }
+
+        // 以下「已放置方块」的补派发只对右键有意义
+        if (!right) return;
 
         // 已放置的脚本机器方块：徒手（或拿着别的东西）右键也要能开界面。
         //

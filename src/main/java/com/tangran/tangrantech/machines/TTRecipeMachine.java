@@ -56,6 +56,15 @@ public class TTRecipeMachine extends AContainer implements RecipeDisplayItem, Po
     private final Map<org.bukkit.Location, Long> lastGen = new ConcurrentHashMap<>();
 
     /**
+     * 1 粘液刻等于多少游戏刻。
+     *
+     * <p>生成器的 {@code tickRate} 与 {@link TTRecipe#getTicks()} 都是<b>粘液刻</b>
+     * （1 粘液刻 = 0.5 秒 = 10 游戏刻），而 {@link Bukkit#getCurrentTick()} 是游戏刻，
+     * 两者不同单位，必须换算。曾漏乘导致 tickRate:10 只等 20 游戏刻（1 秒）。</p>
+     */
+    private static final int GAME_TICKS_PER_SLIMEFUN_TICK = 10;
+
+    /**
      * 配方展示按钮上的索引标记（对齐 RSC 的 {@code rsc_recipe_index}）。
      *
      * <p>「多物品输入 / 多物品输出」按钮本身看不出是哪条配方，所以像 RSC 一样把
@@ -447,7 +456,9 @@ public class TTRecipeMachine extends AContainer implements RecipeDisplayItem, Po
      */
     private void produceWithoutInput(Block b, BlockMenu inv, TTRecipe r) {
         long now = Bukkit.getCurrentTick();
-        long period = Math.max(1, r.getTicks());
+        // r.getTicks() 是粘液刻，getCurrentTick() 是游戏刻 → ×10：
+        // tickRate:10 → 100 游戏刻 = 5 秒。
+        long period = Math.max(1L, (long) r.getTicks() * GAME_TICKS_PER_SLIMEFUN_TICK);
         Long last = lastGen.get(b.getLocation());
         if (last != null && now - last < period) return;
         if (!takeCharge(b.getLocation())) return;
@@ -492,6 +503,16 @@ public class TTRecipeMachine extends AContainer implements RecipeDisplayItem, Po
         return multiButton(MULTI_INPUT_NAME, index);
     }
 
+    /**
+     * 粘液刻 → 秒的文本（1 粘液刻 = 0.5 秒）。
+     *
+     * <p>偶数刻出整数（24 → "12"），奇数刻出 .5（1 → "0.5"）；
+     * 生成器的 tickRate 可以是奇数，整数除法会把 1 刻显示成「0 秒」。</p>
+     */
+    private static String halfSeconds(int ticks) {
+        return (ticks % 2 == 0) ? String.valueOf(ticks / 2) : (ticks / 2) + ".5";
+    }
+
     /** 输出展示物：单项直接显示（补耗时/概率 lore）；多项给「多物品输出」按钮。 */
     private static ItemStack displayOutput(TTRecipe r, int index) {
         ItemStack[] valid = validStacks(r.getOutput());
@@ -503,7 +524,8 @@ public class TTRecipeMachine extends AContainer implements RecipeDisplayItem, Po
         if (meta != null) {
             List<Component> lore = new ArrayList<>();
             if (meta.lore() != null) lore.addAll(meta.lore());
-            lore.add(legacy("§7耗时: §f" + (r.getTicks() / 2.0d) + " 秒"));
+            // getTicks() 是粘液刻，/2 才是真实秒数（= yml 的 seconds / tickRate 的一半）
+            lore.add(legacy("§7耗时: §f" + halfSeconds(r.getTicks()) + " 秒"));
             if (chance < 100) lore.add(legacy("§a有§b " + chance + "% §a的概率产出"));
             meta.lore(lore);
             out.setItemMeta(meta);

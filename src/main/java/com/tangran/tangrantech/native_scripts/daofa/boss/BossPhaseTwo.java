@@ -7,7 +7,6 @@ import org.bukkit.Bukkit;
 import org.bukkit.Color;
 import org.bukkit.FireworkEffect;
 import org.bukkit.Location;
-import org.bukkit.Material;
 import org.bukkit.entity.ArmorStand;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Firework;
@@ -16,7 +15,6 @@ import org.bukkit.inventory.meta.FireworkMeta;
 import org.bukkit.plugin.Plugin;
 import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
-import org.bukkit.scheduler.BukkitTask;
 import org.bukkit.util.EulerAngle;
 import com.tangran.tangrantech.native_scripts.daofa.LuxianSword;
 import com.tangran.tangrantech.native_scripts.daofa.RealmScript;
@@ -502,7 +500,7 @@ public final class BossPhaseTwo {
             try {
                 var equip = ((org.bukkit.entity.LivingEntity) stand).getEquipment();
                 if (equip != null) {
-                    equip.setItemInMainHand(LuxianSword.make());
+                    equip.setItemInMainHand(BossFx.safeGear(LuxianSword.make(), "戮仙剑(演出)"));
                 }
             } catch (Throwable ignored) {
                 // 装备槽设置失败不影响后续（只是少一段演出）

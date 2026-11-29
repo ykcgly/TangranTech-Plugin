@@ -1,8 +1,6 @@
 package com.tangran.tangrantech.native_scripts.daofa.boss;
 
 import com.tangran.tangrantech.TT;
-import java.util.ArrayList;
-import java.util.List;
 import org.bukkit.Bukkit;
 import org.bukkit.Color;
 import org.bukkit.Location;
@@ -14,7 +12,6 @@ import org.bukkit.entity.Player;
 import org.bukkit.entity.Vex;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.Plugin;
-import org.bukkit.scheduler.BukkitTask;
 import org.bukkit.util.EulerAngle;
 import com.tangran.tangrantech.native_scripts.daofa.EquipmentBridge;
 import com.tangran.tangrantech.native_scripts.daofa.LuxianSword;
@@ -754,7 +751,7 @@ public final class BossTwin implements BossGuardian {
             try {
                 var eq = stand.getEquipment();
                 if (eq != null) {
-                    eq.setHelmet(BossGuardianSkin.head(id, null, null));
+                    eq.setHelmet(BossFx.safeGear(BossGuardianSkin.head(id, null, null), "护法头颅"));
                     eq.setHelmetDropChance(0.0f);
                 }
             } catch (Throwable ignored) {

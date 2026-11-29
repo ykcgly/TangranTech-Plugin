@@ -250,6 +250,17 @@ public final class YanhuoSelectionScript implements NativeLifecycleScript {
     private record Beam(double ox, double oy, double oz,
                         double dx, double dy, double dz, int dist) {}
 
+    /**
+     * 需要左键：控火 {@code TR_KH} 的「Shift + 左键切换异火」走的是本脚本的 {@code onUse}。
+     *
+     * <p>派发器 {@code ScriptItemListener} 默认丢弃左键（防误触），不在这里显式声明的话
+     * {@link #handleUse} 里的左键分支永远收不到事件——实机表现就是「Shift+左键打不开异火界面」。</p>
+     */
+    @Override
+    public boolean wantsLeftClick() {
+        return true;
+    }
+
     @Override
     public Object invoke(String fn, Object... args) {
         try {

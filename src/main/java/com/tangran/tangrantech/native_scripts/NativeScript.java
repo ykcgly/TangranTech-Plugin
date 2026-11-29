@@ -44,6 +44,37 @@ public interface NativeScript {
     }
 
     /**
+     * 机器被玩家挖掉时的回调（对齐原 RSC 脚本的 {@code onBreak}）。
+     *
+     * <p>默认空实现。需要清理自身状态表（按方块坐标记的缓存、正在进行的动画等）的脚本覆写它。</p>
+     *
+     * <p><b>不要在这里重复掉落槽里的物品</b>：{@code ScriptMachineItem} 已经把输入/输出槽
+     * 的内容并进 {@code drops} 并清空了槽位，这里只需追加脚本私有的额外产出（若有）。</p>
+     *
+     * @param event 破坏事件
+     * @param menu  该方块的 {@code BlockMenu}；可能为 null（机器未建出菜单，或数据已被先行移除）
+     * @param drops 掉落表（已含输入/输出槽内容），可追加额外物品
+     */
+    default void onBreak(org.bukkit.event.block.BlockBreakEvent event,
+                         me.mrCookieSlime.Slimefun.api.inventory.BlockMenu menu,
+                         java.util.List<org.bukkit.inventory.ItemStack> drops) {}
+
+    /**
+     * 是否需要接收<b>左键</b>（{@code LEFT_CLICK_AIR / LEFT_CLICK_BLOCK}）的 {@code onUse} 回调。
+     *
+     * <p>默认 {@code false}：{@link com.tangran.tangrantech.native_scripts.ScriptItemListener}
+     * 对左键是<b>整体不放行</b>的——Bukkit 对左键空挥、开始挖矿、踩踏耕地都会派发
+     * {@code PlayerInteractEvent}，而多数脚本的 {@code onUse} 不校验 action，
+     * 放行会让「挥一下糖精就吃一颗糖」这类误触发生。</p>
+     *
+     * <p>只有确实需要左键语义的脚本才覆写为 {@code true}（目前是异火核心控火
+     * {@code TR_KH} 的「Shift + 左键切换异火」）。</p>
+     */
+    default boolean wantsLeftClick() {
+        return false;
+    }
+
+    /**
      * 调用脚本函数。
      *
      * @param fn   函数名（如 {@code onUse}、{@code tick}）
