@@ -198,6 +198,19 @@ public class TTSuperMultiBlockMachine extends TTRecipeMachine {
 
     /** 单格比对：粘液物品按 id，原版按材质（SuperBlocks 逐格检测复用同一规则）。 */
     public static boolean matchesBlock(Block actual, Expect expect) {
+        return matchesBlock(actual, expect,
+                com.tangran.tangrantech.machines.superblock.SuperBlocks.Dir.NORTH);
+    }
+
+    /**
+     * 带朝向的单格比对。
+     *
+     * <p>{@code block_data} 里记的 {@code facing} 是<b>基准朝向（NORTH）下的绝对朝向</b>；
+     * 结构整体转 90° 后，同一格的楼梯也应该跟着转。所以比对前先把期望的
+     * {@code facing} / {@code axis} / {@code rotation} / 栅栏连接方向按 {@code dir} 旋转一次。</p>
+     */
+    public static boolean matchesBlock(Block actual, Expect expect,
+                                       com.tangran.tangrantech.machines.superblock.SuperBlocks.Dir dir) {
         if (expect.sfId() != null) {
             String got = com.tangran.tangrantech.native_scripts.SlimefunBridge.blockId(actual);
             return expect.sfId().equalsIgnoreCase(got);
@@ -215,14 +228,119 @@ public class TTSuperMultiBlockMachine extends TTRecipeMachine {
         String wantData = expect.blockData();
         if (wantData != null && !wantData.isBlank()) {
             try {
+                String rotated = rotateBlockData(wantData, dir);
                 String gotData = actual.getBlockData().getAsString();
                 // 忽略命名空间前缀差异（1.13+ 统一是 minecraft:，但老 yml 可能没写）
-                return normalizeData(gotData).equals(normalizeData(wantData));
+                return normalizeData(gotData).equals(normalizeData(rotated));
             } catch (Throwable ignored) {
                 return false;
             }
         }
         return true;
+    }
+
+    // ==================================================================
+    // 方块状态的朝向旋转
+    // ==================================================================
+
+    /** 供填充棒调用：把「基准朝向 NORTH 下的方块状态」按 {@code dir} 旋转。 */
+    public static String rotateBlockDataFor(String blockData,
+                                            com.tangran.tangrantech.machines.superblock.SuperBlocks.Dir dir) {
+        return rotateBlockData(blockData, dir);
+    }
+
+    /** 把「基准朝向 NORTH 下的方块状态」按 {@code dir} 旋转。 */
+    private static String rotateBlockData(String blockData,
+                                          com.tangran.tangrantech.machines.superblock.SuperBlocks.Dir dir) {
+        if (blockData == null || dir == null
+                || dir == com.tangran.tangrantech.machines.superblock.SuperBlocks.Dir.NORTH) {
+            return blockData;
+        }
+        int lb = blockData.indexOf('[');
+        int rb = blockData.lastIndexOf(']');
+        if (lb < 0 || rb <= lb) return blockData;
+
+        String head = blockData.substring(0, lb);
+        String body = blockData.substring(lb + 1, rb);
+        StringBuilder out = new StringBuilder(head).append('[');
+        String[] parts = body.split(",");
+        for (int i = 0; i < parts.length; i++) {
+            if (i > 0) out.append(',');
+            String part = parts[i].trim();
+            int eq = part.indexOf('=');
+            if (eq < 0) {
+                out.append(part);
+                continue;
+            }
+            String k = part.substring(0, eq).trim();
+            String v = part.substring(eq + 1).trim();
+            out.append(rotateKeyValue(k, v, dir));
+        }
+        return out.append(']').toString();
+    }
+
+    /** 单个 {@code key=value} 的旋转。 */
+    private static String rotateKeyValue(String k,
+                                         String v,
+                                         com.tangran.tangrantech.machines.superblock.SuperBlocks.Dir dir) {
+        switch (k) {
+            case "facing", "orientation" -> {
+                return k + "=" + rotateHoriz(v, dir);
+            }
+            case "axis" -> {
+                // x ↔ z 互换（y 轴不受水平旋转影响）
+                if (dir == com.tangran.tangrantech.machines.superblock.SuperBlocks.Dir.EAST
+                        || dir == com.tangran.tangrantech.machines.superblock.SuperBlocks.Dir.WEST) {
+                    if (v.equalsIgnoreCase("x")) return k + "=z";
+                    if (v.equalsIgnoreCase("z")) return k + "=x";
+                }
+                return k + "=" + v;
+            }
+            case "rotation" -> {
+                // 告示牌：0~15，每 90° 加 4
+                try {
+                    int r = Integer.parseInt(v);
+                    int steps = switch (dir) {
+                        case EAST -> 1;
+                        case SOUTH -> 2;
+                        case WEST -> 3;
+                        default -> 0;
+                    };
+                    return k + "=" + ((r + steps * 4) % 16);
+                } catch (NumberFormatException e) {
+                    return k + "=" + v;
+                }
+            }
+            case "north", "east", "south", "west" -> {
+                // 栅栏 / 墙的连接方向：键名本身要旋转
+                return rotateHoriz(k, dir) + "=" + v;
+            }
+            default -> {
+                return k + "=" + v;
+            }
+        }
+    }
+
+    /** 四个水平朝向的旋转：NORTH→EAST→SOUTH→WEST→NORTH。 */
+    private static String rotateHoriz(String facing,
+                                      com.tangran.tangrantech.machines.superblock.SuperBlocks.Dir dir) {
+        if (facing == null) return "north";
+        String f = facing.toLowerCase(java.util.Locale.ROOT);
+        int steps = switch (dir) {
+            case EAST -> 1;
+            case SOUTH -> 2;
+            case WEST -> 3;
+            default -> 0;
+        };
+        if (steps == 0) return f;
+        // up / down 不参与水平旋转
+        if (f.equals("up") || f.equals("down")) return f;
+
+        String[] order = {"north", "east", "south", "west"};
+        for (int i = 0; i < order.length; i++) {
+            if (order[i].equals(f)) return order[(i + steps) % 4];
+        }
+        return f;
     }
 
     /** 去掉 {@code minecraft:} 前缀，方便老 yml 与新版混用。 */

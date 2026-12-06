@@ -220,7 +220,7 @@ public final class LargeStructureFillScript implements NativeLifecycleScript {
 
         int placed = 0;
         for (SuperStructure.Cell c : missing) {
-            if (placeSmbCell(c)) placed++;
+            if (placeSmbCell(c, dir)) placed++;
         }
         player.sendMessage(creative
                 ? "§a" + PREFIX + "搭建完成（创造模式 · 一键填充）"
@@ -263,7 +263,8 @@ public final class LargeStructureFillScript implements NativeLifecycleScript {
     }
 
     /** 摆一格：先 setType，再写粘液数据。 */
-    private static boolean placeSmbCell(SuperStructure.Cell c) {
+    private static boolean placeSmbCell(SuperStructure.Cell c,
+                                        com.tangran.tangrantech.machines.superblock.SuperBlocks.Dir dir) {
         try {
             Block block = c.location().getBlock();
             Material want = c.wantMaterial();
@@ -274,7 +275,10 @@ public final class LargeStructureFillScript implements NativeLifecycleScript {
                 String bd = c.wantBlockData();
                 if (bd != null && !bd.isBlank()) {
                     try {
-                        org.bukkit.block.data.BlockData data = Bukkit.createBlockData(bd);
+                        // yml 里记的是基准朝向下的状态，放置时按机器朝向旋转
+                        String rotated = com.tangran.tangrantech.machines.TTSuperMultiBlockMachine
+                                .rotateBlockDataFor(bd, dir);
+                        org.bukkit.block.data.BlockData data = Bukkit.createBlockData(rotated);
                         if (block.getBlockData() != data) {
                             block.setBlockData(data, false);
                             changed = true;

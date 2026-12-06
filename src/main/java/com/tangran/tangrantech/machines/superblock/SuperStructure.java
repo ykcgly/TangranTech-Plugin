@@ -155,8 +155,8 @@ public final class SuperStructure {
     }
 
     /** 该格当前是否符合期望。 */
-    private static boolean matches(Location loc, StructureBlock b) {
-        return TTSuperMultiBlockMachine.matchesBlock(loc.getBlock(), b.expect());
+    private static boolean matches(Location loc, StructureBlock b, SuperBlocks.Dir dir) {
+        return TTSuperMultiBlockMachine.matchesBlock(loc.getBlock(), b.expect(), dir);
     }
 
     /** 口木同款：全表检查，首错即返（保留已解析格清单）。 */
@@ -169,7 +169,7 @@ public final class SuperStructure {
             Location loc = at(core, b, dir);
             resolved.add(new ResolvedBlock(loc.getBlockX(), loc.getBlockY(), loc.getBlockZ(),
                     b.material(), b.sfId()));
-            if (!matches(loc, b)) {
+            if (!matches(loc, b, dir)) {
                 errors.add("位置 (" + (loc.getBlockX() - core.getBlockX()) + ","
                         + (loc.getBlockY() - core.getBlockY()) + ","
                         + (loc.getBlockZ() - core.getBlockZ()) + ") 需要 " + b.label());
@@ -185,7 +185,7 @@ public final class SuperStructure {
         if (core.getWorld() == null) return out;
         for (StructureBlock b : blocks) {
             Location loc = at(core, b, dir);
-            if (!matches(loc, b)) out.add(new MissingBlock(loc, b.material(), b.sfId()));
+            if (!matches(loc, b, dir)) out.add(new MissingBlock(loc, b.material(), b.sfId()));
         }
         return out;
     }
@@ -196,7 +196,7 @@ public final class SuperStructure {
         if (core.getWorld() == null) return out;
         for (StructureBlock b : blocks) {
             Location loc = at(core, b, dir);
-            out.add(new Cell(loc, b.material(), b.sfId(), b.blockData(), matches(loc, b)));
+            out.add(new Cell(loc, b.material(), b.sfId(), b.blockData(), matches(loc, b, dir)));
         }
         return out;
     }
@@ -205,7 +205,7 @@ public final class SuperStructure {
     public boolean isFormed(Location core, SuperBlocks.Dir dir) {
         if (blocks.isEmpty() || core.getWorld() == null) return false;
         for (StructureBlock b : blocks) {
-            if (!matches(at(core, b, dir), b)) return false;
+            if (!matches(at(core, b, dir), b, dir)) return false;
         }
         return true;
     }
