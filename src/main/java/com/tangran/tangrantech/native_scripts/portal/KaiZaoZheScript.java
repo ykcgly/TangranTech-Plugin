@@ -144,8 +144,7 @@ public final class KaiZaoZheScript implements NativeLifecycleScript {
                 tell(player, on ? "§a投影已开启" : "§7投影已关闭");
             } else {
                 String msg = com.tangran.tangrantech.machines.supermb.SmbPreview.cycleLayer(block);
-                tell(player, msg != null ? msg
-                        : "§c结构不完整，先按半透明投影补齐方块（右键可切换显示层）。");
+                if (msg != null) tell(player, msg);
             }
             return true;          // 未成形一律不打开界面
         }
@@ -156,7 +155,7 @@ public final class KaiZaoZheScript implements NativeLifecycleScript {
                 tell(player, on ? "§a卫星投影已开启" : "§7卫星投影已关闭");
             } else {
                 String msg = com.tangran.tangrantech.machines.supermb.SmbPreview.cycleLayer(block);
-                tell(player, msg != null ? msg : "§e卫星还没搭完，右键可切换显示层。");
+                if (msg != null) tell(player, msg);
             }
             return true;
         }

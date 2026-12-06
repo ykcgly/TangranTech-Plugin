@@ -122,15 +122,32 @@ public class SuperMbSatellite extends SlimefunItem implements InventoryBlock, En
             });
         }
 
-        // 结构没搭好 → 右键不打开界面（与 supermultiblockmachine 一致）
+        // 结构没搭好 → 右键不打开界面，改为切换投影层（不弹「结构不完整」提示）
         addItemHandler((io.github.thebusybiscuit.slimefun4.core.handlers.BlockUseHandler) event -> {
             var clicked = event.getClickedBlock();
             if (clicked.isEmpty()) return;
             Block b = clicked.get();
-            if (isFormed(b)) return;
+            if (isFormed(b)) return;          // 成形了 → 交给 Slimefun 正常打开界面
+
+            // 未成形：彻底拦掉这次交互。
+            // 只 cancel() 不够 —— Slimefun 的 InventoryBlock 会另开一条链路把菜单打开，
+            // 必须同时把 useBlock 置为 DENY，否则玩家还是会看到空界面。
             event.cancel();
             try {
-                event.getPlayer().sendMessage("§c结构不完整，先按半透明投影补齐方块。");
+                event.setUseBlock(org.bukkit.event.Event.Result.DENY);
+            } catch (Throwable ignored) {
+                // 个别版本不支持
+            }
+
+            try {
+                var p = event.getPlayer();
+                if (p.isSneaking()) {
+                    boolean on = SmbPreview.toggle(b);
+                    p.sendMessage(on ? "§a投影已开启" : "§7投影已关闭");
+                } else {
+                    String msg = SmbPreview.cycleLayer(b);
+                    if (msg != null) p.sendMessage(msg);
+                }
             } catch (Throwable ignored) {
                 // 拿不到玩家就算了
             }

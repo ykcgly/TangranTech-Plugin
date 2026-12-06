@@ -371,9 +371,18 @@ public class SuperMbCore extends SlimefunItem implements InventoryBlock, EnergyN
 
     /** 主体已成形、卫星还没齐 → 提示玩家可以用 Shift+右键关掉剩余投影。 */
     private void hintClosePreview(Block block) {
-        long now = System.currentTimeMillis();
-        if (now - lastCloseHint < 30000L) return;      // 30 秒最多提示一次
-        lastCloseHint = now;
+        // 每台核心只提示一次：标记写进方块数据，重启也不会重复刷
+        String key = "SMB_CLOSE_HINTED";
+        try {
+            if ("1".equals(BlockStorage.getLocationInfo(block.getLocation(), key))) return;
+            BlockStorage.addBlockInfo(block, key, "1");
+        } catch (Throwable ignored) {
+            // 写不进就退回内存限频
+            long now = System.currentTimeMillis();
+            if (now - lastCloseHint < 30000L) return;
+            lastCloseHint = now;
+        }
+
         try {
             for (org.bukkit.entity.Player p : block.getWorld()
                     .getNearbyPlayers(block.getLocation().add(0.5, 0.5, 0.5), 12.0)) {

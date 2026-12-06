@@ -269,9 +269,27 @@ public final class LargeStructureFillScript implements NativeLifecycleScript {
             Material want = c.wantMaterial();
             boolean changed = false;
 
-            if (want != null && want.isBlock() && block.getType() != want) {
-                block.setType(want, false);
-                changed = true;
+            if (want != null && want.isBlock()) {
+                // 优先用 yml 里记录的完整方块状态（楼梯朝向 / 漏斗方向 / 滴水石锥方向…）
+                String bd = c.wantBlockData();
+                if (bd != null && !bd.isBlank()) {
+                    try {
+                        org.bukkit.block.data.BlockData data = Bukkit.createBlockData(bd);
+                        if (block.getBlockData() != data) {
+                            block.setBlockData(data, false);
+                            changed = true;
+                        }
+                    } catch (Throwable t) {
+                        TT.log("方块状态解析失败（回退为纯材质）: " + bd);
+                        if (block.getType() != want) {
+                            block.setType(want, false);
+                            changed = true;
+                        }
+                    }
+                } else if (block.getType() != want) {
+                    block.setType(want, false);
+                    changed = true;
+                }
             }
 
             String id = c.expectSfId();

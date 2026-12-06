@@ -45,14 +45,19 @@ public final class SmbPreview {
     /** 单次最多画多少格。 */
     private static final int MAX_CELLS = 48;
 
-    /** 重建间隔（毫秒）。 */
-    private static final long REFRESH_MS = 1200L;
+    /** 两次扫描的最小间隔（毫秒）。增量更新不会闪烁，这个只防高频重扫。 */
+    private static final long REFRESH_MS = 400L;
 
     /** 玩家要在多近才值得画。 */
     private static final double VIEW_RANGE = 24.0;
 
-    /** 核心位置 key → 投影实体（方块 + 文字）。 */
-    private static final Map<String, List<Entity>> SHOWN = new ConcurrentHashMap<>();
+    /**
+     * 核心位置 key → （格子坐标 → 该格的实体）。
+     *
+     * <p>按格记录是为了<b>增量更新</b>：摆对一格只删那一格，其余实体原地不动，
+     * 不会整批重建导致闪烁（早期实现是 clear + 全量重建，视觉上一直在闪）。</p>
+     */
+    private static final Map<String, Map<Location, List<Entity>>> SHOWN = new ConcurrentHashMap<>();
 
     /** 核心位置 key → 上次重建时间。 */
     private static final Map<String, Long> LAST = new ConcurrentHashMap<>();
@@ -151,19 +156,31 @@ public final class SmbPreview {
         }
         if (layer.size() > MAX_CELLS) layer = new ArrayList<>(layer.subList(0, MAX_CELLS));
 
-        clear(key);
-        List<Entity> spawned = new ArrayList<>();
+        // ── 增量更新：只增删差异格子，其余实体原地不动 ──
+        Map<Location, List<Entity>> current = SHOWN.computeIfAbsent(key, k -> new java.util.concurrent.ConcurrentHashMap<>());
 
+        java.util.Set<Location> targets = new java.util.HashSet<>();
+        for (SuperStructure.Cell c : layer) targets.add(c.location());
+
+        // 1) 删掉已经不需要的格子（摆对了 / 换层了）
+        for (Location loc : new ArrayList<>(current.keySet())) {
+            if (targets.contains(loc)) continue;
+            List<Entity> old = current.remove(loc);
+            if (old != null) for (Entity e : old) removeQuietly(e);
+        }
+
+        // 2) 为新增的格子生成实体（已存在的跳过 → 不闪烁）
         for (SuperStructure.Cell c : layer) {
             Location loc = c.location();
+            if (current.containsKey(loc)) continue;
+
             Material mat = c.wantMaterial();
             if (mat == null || !mat.isBlock()) mat = Material.GLASS;
             Material finalMat = mat;
+            List<Entity> group = new ArrayList<>(2);
 
-            // 半透明方块
+            // 半透明方块（BlockDisplay 原点就在实体坐标上，不能再 +0.5）
             try {
-                // BlockDisplay 的方块模型原点就在实体坐标上（整数格角），
-                // 再 +0.5 会让整块偏半格 —— 与 SuperBlocks 的投影保持一致
                 BlockDisplay d = world.spawn(loc.clone(), BlockDisplay.class, e -> {
                     e.setBlock(finalMat.createBlockData());
                     e.setViewRange(0.6f);
@@ -174,15 +191,14 @@ public final class SmbPreview {
                             new Vector3f(0.98f, 0.98f, 0.98f),
                             new Quaternionf()));
                 });
-                spawned.add(d);
+                group.add(d);
             } catch (Throwable t) {
                 TT.log("[超大型结构] 投影方块生成失败 " + loc + ": " + t);
-                break;
+                continue;
             }
 
-            // 悬浮文字：告诉玩家该放什么
+            // 悬浮文字
             try {
-                String name = blockName(c);
                 TextDisplay txt = world.spawn(loc.clone().add(0.5, 1.35, 0.5), TextDisplay.class, e -> {
                     e.setBillboard(Display.Billboard.CENTER);
                     e.setShadowed(true);
@@ -192,14 +208,24 @@ public final class SmbPreview {
                     e.setAlignment(TextDisplay.TextAlignment.CENTER);
                 });
                 txt.text(net.kyori.adventure.text.Component.text(
-                        ChatColor.translateAlternateColorCodes('&', "§e" + name)));
-                spawned.add(txt);
+                        ChatColor.translateAlternateColorCodes('&', "§e" + blockName(c))));
+                group.add(txt);
             } catch (Throwable ignored) {
                 // 文字失败不影响方块投影
             }
+
+            current.put(loc, group);
         }
 
-        if (!spawned.isEmpty()) SHOWN.put(key, spawned);
+        if (current.isEmpty()) SHOWN.remove(key);
+    }
+
+    private static void removeQuietly(Entity e) {
+        try {
+            if (e.isValid()) e.remove();
+        } catch (Throwable ignored) {
+            // 已经没了
+        }
     }
 
     /**
@@ -362,14 +388,10 @@ public final class SmbPreview {
     }
 
     private static void clear(String key) {
-        List<Entity> list = SHOWN.remove(key);
-        if (list == null) return;
-        for (Entity e : list) {
-            try {
-                if (e.isValid()) e.remove();
-            } catch (Throwable ignored) {
-                // 已经没了
-            }
+        Map<Location, List<Entity>> map = SHOWN.remove(key);
+        if (map == null) return;
+        for (List<Entity> list : map.values()) {
+            for (Entity e : list) removeQuietly(e);
         }
     }
 

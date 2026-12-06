@@ -179,7 +179,22 @@ public class TTSuperMultiBlockMachine extends TTRecipeMachine {
      * （mapping 里的 {@code a6: water} 抛 "WATER isn't an item"，整台机器注册失败）——
      * 结构比对本来只需要材质与粘液 id，不需要一个真实存在的物品。</p>
      */
-    public record Expect(Material material, String sfId) {}
+    /**
+     * 一格的期望。
+     *
+     * @param material  方块材质（粘液格也填它的材质，便于投影渲染）
+     * @param sfId      粘液物品 id（原版格为 null）
+     * @param blockData 方块状态（{@code BlockData#getAsString()} 的完整字符串，
+     *                  如 {@code minecraft:oak_stairs[facing=north,half=bottom,shape=straight]}）；
+     *                  {@code null} 表示只比对材质、不比对朝向/形态
+     */
+    public record Expect(Material material, String sfId, String blockData) {
+
+        /** 兼容旧写法：只比材质 / 粘液 id。 */
+        public Expect(Material material, String sfId) {
+            this(material, sfId, null);
+        }
+    }
 
     /** 单格比对：粘液物品按 id，原版按材质（SuperBlocks 逐格检测复用同一规则）。 */
     public static boolean matchesBlock(Block actual, Expect expect) {
@@ -193,7 +208,28 @@ public class TTSuperMultiBlockMachine extends TTRecipeMachine {
         if (want == Material.WATER || want == Material.LAVA) {
             return isLiquidAt(actual, want);
         }
-        return actual.getType() == want;
+        // 材质必须对
+        if (actual.getType() != want) return false;
+
+        // 配了 block_data 就再比状态（楼梯朝向 / 漏斗方向 / 滴水石锥方向等）
+        String wantData = expect.blockData();
+        if (wantData != null && !wantData.isBlank()) {
+            try {
+                String gotData = actual.getBlockData().getAsString();
+                // 忽略命名空间前缀差异（1.13+ 统一是 minecraft:，但老 yml 可能没写）
+                return normalizeData(gotData).equals(normalizeData(wantData));
+            } catch (Throwable ignored) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** 去掉 {@code minecraft:} 前缀，方便老 yml 与新版混用。 */
+    private static String normalizeData(String s) {
+        if (s == null) return "";
+        String t = s.trim().toLowerCase(java.util.Locale.ROOT);
+        return t.startsWith("minecraft:") ? t.substring("minecraft:".length()) : t;
     }
 
     /** 该格是否含期望的液体。 */
@@ -219,7 +255,14 @@ public class TTSuperMultiBlockMachine extends TTRecipeMachine {
      * @param expectSfId   期望的粘液 id；null 表示期望的是原版方块
      * @param ok           当前是否已符合
      */
-    public record Cell(Block block, Material wantMaterial, String expectSfId, boolean ok) {}
+    public record Cell(Block block, Material wantMaterial, String expectSfId,
+                       String wantBlockData, boolean ok) {
+
+        /** 兼容旧调用。 */
+        public Cell(Block block, Material wantMaterial, String expectSfId, boolean ok) {
+            this(block, wantMaterial, expectSfId, null, ok);
+        }
+    }
 
     /**
      * 扫一遍结构，逐格给出「期望物品 + 现状」。
@@ -233,7 +276,8 @@ public class TTSuperMultiBlockMachine extends TTRecipeMachine {
         if (structureModel == null) return out;
         Location loc = core.getLocation();
         for (SuperStructure.Cell c : structureModel.scanCells(loc, SuperStructure.dirOf(loc))) {
-            out.add(new Cell(c.location().getBlock(), c.wantMaterial(), c.expectSfId(), c.ok()));
+            out.add(new Cell(c.location().getBlock(), c.wantMaterial(), c.expectSfId(),
+                            c.wantBlockData(), c.ok()));
         }
         return out;
     }
@@ -285,12 +329,15 @@ public class TTSuperMultiBlockMachine extends TTRecipeMachine {
             for (String ch : mappingSec.getKeys(false)) {
                 ConfigurationSection itemSec = mappingSec.getConfigurationSection(ch);
                 if (itemSec == null) continue;
+                String bdRaw = itemSec.getString("block_data");
+                String blockData = (bdRaw == null || bdRaw.isBlank()) ? null : bdRaw.trim();
+
                 if ("slimefun".equalsIgnoreCase(itemSec.getString("material_type", "mc"))) {
                     ItemStack it = Read.item(itemSec, false);
-                    if (it != null) map.put(ch, new Expect(it.getType(), slipId(it)));
+                    if (it != null) map.put(ch, new Expect(it.getType(), slipId(it), blockData));
                 } else {
                     Material m = Material.matchMaterial(itemSec.getString("material", ""));
-                    if (m != null) map.put(ch, new Expect(m, null));
+                    if (m != null) map.put(ch, new Expect(m, null, blockData));
                 }
                 if (itemSec.getBoolean("core", false) && structure != null) {
                     int[] found = findToken(structure, ch);

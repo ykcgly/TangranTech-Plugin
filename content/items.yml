@@ -288,6 +288,7 @@ Tr_rz25:
     lore: 
       - "&f&l2026.12.6更新"
       - "&d&l加入末章传送门分支，内含新机器与新材料"
+      - "&d&l机器加入地形探测器与开凿者,材料加入15种矿石"
     material: name_tag
   recipe_type: NULL
 Tr_sugar:

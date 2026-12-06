@@ -38,9 +38,16 @@ import org.bukkit.block.Block;
 public final class SuperStructure {
 
     /** 相对核心（基准朝向 NORTH）的一格结构；material 为期望材质，sfId 非空则是粘液物品。 */
-    public record StructureBlock(int x, int y, int z, Material material, String sfId) {
+    public record StructureBlock(int x, int y, int z, Material material, String sfId,
+                                 String blockData) {
+
+        /** 兼容旧调用（不带方块状态）。 */
+        public StructureBlock(int x, int y, int z, Material material, String sfId) {
+            this(x, y, z, material, sfId, null);
+        }
+
         public TTSuperMultiBlockMachine.Expect expect() {
-            return new TTSuperMultiBlockMachine.Expect(material, sfId);
+            return new TTSuperMultiBlockMachine.Expect(material, sfId, blockData);
         }
 
         public String label() {
@@ -58,7 +65,14 @@ public final class SuperStructure {
     public record StructureCheck(boolean valid, List<String> errors, List<ResolvedBlock> blocks) {}
 
     /** 一格的现状快照（供「大型结构填充棒」统计与补齐）。 */
-    public record Cell(Location location, Material wantMaterial, String expectSfId, boolean ok) {}
+    public record Cell(Location location, Material wantMaterial, String expectSfId,
+                       String wantBlockData, boolean ok) {
+
+        /** 兼容旧调用（不带方块状态）。 */
+        public Cell(Location location, Material wantMaterial, String expectSfId, boolean ok) {
+            this(location, wantMaterial, expectSfId, null, ok);
+        }
+    }
 
     private final List<StructureBlock> blocks;
 
@@ -94,7 +108,7 @@ public final class SuperStructure {
                             c - coreOffset[2],
                             coreOffset[0] - l,
                             r - coreOffset[1],
-                            expect.material(), expect.sfId()));
+                            expect.material(), expect.sfId(), expect.blockData()));
                 }
             }
         }
@@ -182,7 +196,7 @@ public final class SuperStructure {
         if (core.getWorld() == null) return out;
         for (StructureBlock b : blocks) {
             Location loc = at(core, b, dir);
-            out.add(new Cell(loc, b.material(), b.sfId(), matches(loc, b)));
+            out.add(new Cell(loc, b.material(), b.sfId(), b.blockData(), matches(loc, b)));
         }
         return out;
     }
