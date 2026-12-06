@@ -127,20 +127,28 @@ public final class KaiZaoZheScript implements NativeLifecycleScript {
         Player player = event.getPlayer();
         event.setCancelled(true);
 
-        // Shift + 右键 = 切换投影开关（老手搭熟后可以关掉）
+        // ── 右键分流（与 SuperBlocks 的 switchLayer 对齐）──
+        //  未成形：右键 = 切下一层；潜行右键 = 切上一/全部层
+        //  已成形但卫星没齐：潜行右键 = 关闭剩余卫星投影
+        //  整体成形：右键 = 打开界面
+        boolean formed = true;
+        if (sf instanceof com.tangran.tangrantech.machines.supermb.SuperMbCore coreItem) {
+            formed = coreItem.checkStructureOnly(block);
+        }
+
+        if (!formed) {
+            String msg = com.tangran.tangrantech.machines.supermb.SmbPreview
+                    .cycleLayer(block, player.isSneaking());
+            tell(player, msg != null ? msg
+                    : "§c结构不完整，先按半透明投影补齐方块（右键可切换显示层）。");
+            return true;          // 未成形一律不打开界面
+        }
+
         if (player.isSneaking()) {
+            // 整体已成形：此时投影只剩「多余的卫星结构」，允许关掉
             boolean on = com.tangran.tangrantech.machines.supermb.SmbPreview.toggle(block);
             tell(player, on ? "§a投影已开启" : "§7投影已关闭");
             return true;
-        }
-
-        // 结构不完整：给投影 + 提示，并且**不允许使用**
-        //（与 supermultiblockmachine 一致：没搭好就是一堆废方块）
-        if (sf instanceof com.tangran.tangrantech.machines.supermb.SuperMbCore coreItem) {
-            if (!coreItem.checkStructureOnly(block)) {
-                tell(player, "§c结构不完整，先按半透明投影补齐方块。");
-                return true;      // ← 不再打开界面
-            }
         }
 
         List<Block> probes = findProbes(block.getLocation(), player);

@@ -61,6 +61,20 @@ public final class SmbPreview {
     /** 玩家关掉投影的核心。 */
     private static final Set<String> DISABLED = ConcurrentHashMap.newKeySet();
 
+    /** 核心位置 key → 该结构的全部 y 层（升序）。 */
+    private static final Map<String, int[]> LAYER_YS = new ConcurrentHashMap<>();
+
+    /**
+     * 核心位置 key → 当前显示的层索引。
+     *
+     * <p>缺省（没记录）= 自动：只画最低的那个未完成层。
+     * {@code -1} = 显示所有层；{@code >=0} = 只显示 {@code LAYER_YS[idx]} 这一层。</p>
+     */
+    private static final Map<String, Integer> LAYER_STATE = new ConcurrentHashMap<>();
+
+    /** 「显示所有层」的标记值。 */
+    private static final int SHOW_ALL = -1;
+
     /** 一台卫星的结构：它的核心世界坐标 + 结构模型。 */
     public record SatellitePiece(Location coreLocation, SuperStructure model) {}
 
@@ -122,14 +136,25 @@ public final class SmbPreview {
             return;
         }
 
-        // ── 分层：只留最低的那一层 ──
-        int lowestY = Integer.MAX_VALUE;
-        for (SuperStructure.Cell c : missing) {
-            lowestY = Math.min(lowestY, c.location().getBlockY());
+        // ── 分层：记录全部 y，再按当前层模式过滤 ──
+        int[] ys = missing.stream()
+                .mapToInt(c -> c.location().getBlockY())
+                .distinct().sorted().toArray();
+        if (ys.length > 0) LAYER_YS.put(key, ys);
+
+        Integer state = LAYER_STATE.get(key);
+        int showY;
+        if (state == null) {
+            showY = ys.length > 0 ? ys[0] : Integer.MIN_VALUE;       // 自动：最低未完成层
+        } else if (state == SHOW_ALL) {
+            showY = Integer.MIN_VALUE;                                // 全部层
+        } else {
+            showY = (state >= 0 && state < ys.length) ? ys[state] : ys[0];
         }
+
         List<SuperStructure.Cell> layer = new ArrayList<>();
         for (SuperStructure.Cell c : missing) {
-            if (c.location().getBlockY() == lowestY) layer.add(c);
+            if (showY == Integer.MIN_VALUE || c.location().getBlockY() == showY) layer.add(c);
         }
         if (layer.size() > MAX_CELLS) layer = new ArrayList<>(layer.subList(0, MAX_CELLS));
 
@@ -184,6 +209,37 @@ public final class SmbPreview {
         if (!spawned.isEmpty()) SHOWN.put(key, spawned);
     }
 
+    /**
+     * 切换投影层（对齐 {@code SuperBlocks.switchLayer}：单层 ↔ 全部层循环）。
+     *
+     * <p>循环顺序：自动/全部 → 第 1 层（y 最小）→ 第 2 层 → … → 回到全部。
+     * {@code down = true}（潜行右键）反向走。</p>
+     *
+     * @return 给玩家的提示；层数 ≤ 1 时返回 null
+     */
+    public static String cycleLayer(Block core, boolean down) {
+        if (core == null) return null;
+        String k = key(core);
+        int[] ys = LAYER_YS.get(k);
+        if (ys == null || ys.length <= 1) return null;
+
+        Integer cur = LAYER_STATE.get(k);
+        int idx;
+        if (cur == null || cur == SHOW_ALL) {
+            idx = down ? ys.length - 1 : 0;                       // 从「全部」进入单层
+        } else if ((cur == ys.length - 1 && !down) || (cur == 0 && down)) {
+            idx = SHOW_ALL;                                        // 到底了 → 回到全部
+        } else {
+            idx = cur + (down ? -1 : 1);
+        }
+
+        LAYER_STATE.put(k, idx);
+        LAST.remove(k);                                            // 立刻重建
+        return idx == SHOW_ALL
+                ? "§a已切换显示层为§f所有层"
+                : "§a已切换显示层为 §fy=" + ys[idx] + " §7(第 " + (idx + 1) + "/" + ys.length + " 层)";
+    }
+
     /** 切换某台核心的投影开关。 */
     public static boolean toggle(Block core) {
         if (core == null) return false;
@@ -209,6 +265,8 @@ public final class SmbPreview {
         clear(k);
         LAST.remove(k);
         DISABLED.remove(k);
+        LAYER_YS.remove(k);
+        LAYER_STATE.remove(k);
     }
 
     /** 插件卸载时清空所有投影。 */
@@ -217,6 +275,8 @@ public final class SmbPreview {
         SHOWN.clear();
         LAST.clear();
         DISABLED.clear();
+        LAYER_YS.clear();
+        LAYER_STATE.clear();
     }
 
     // ==================================================================
