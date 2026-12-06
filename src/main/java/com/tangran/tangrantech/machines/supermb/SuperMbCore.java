@@ -128,6 +128,9 @@ public class SuperMbCore extends SlimefunItem implements InventoryBlock, EnergyN
                     if (menu == null) return;
                     try {
                         if (scriptOnly) {
+                            // 脚本型不跑配方，但结构判定与摆放投影必须照做 ——
+                            // 否则玩家放下核心后完全看不到该在哪儿补方块
+                            SuperMbCore.this.checkStructureOnly(block);
                             if (script != null) script.invoke("tick", block, menu);
                             return;
                         }
@@ -307,6 +310,26 @@ public class SuperMbCore extends SlimefunItem implements InventoryBlock, EnergyN
     // ==================================================================
     // tick
     // ==================================================================
+
+    /**
+     * 只做结构判定与摆放投影，不跑配方。
+     *
+     * <p>脚本型开凿者用它：结构不完整时给出半透明缺块预览，完整时撤掉投影。
+     * 也供右键路径复用 —— 无论哪种模式，玩家都必须能看到「还差哪几块」。</p>
+     *
+     * @return 结构是否完整（没配 structure 视为完整）
+     */
+    public boolean checkStructureOnly(Block block) {
+        boolean formed = structureModel == null || structureModel.isEmpty()
+                || structureModel.isFormed(block.getLocation(),
+                        SuperStructure.dirOf(block.getLocation()));
+        if (formed) {
+            SmbPreview.cleanup(block);
+        } else {
+            SmbPreview.show(block, structureModel);
+        }
+        return formed;
+    }
 
     /** 自动模式的每刻入口：静默失败（不刷屏）。 */
     private void tick(Block block, BlockMenu menu) {

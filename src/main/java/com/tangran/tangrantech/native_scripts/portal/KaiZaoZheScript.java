@@ -127,6 +127,14 @@ public final class KaiZaoZheScript implements NativeLifecycleScript {
         Player player = event.getPlayer();
         event.setCancelled(true);
 
+        // 结构不完整：给出缺块投影 + 明确提示，但界面照旧打开
+        //（玩家可能想先选好资源，再去补方块）
+        if (sf instanceof com.tangran.tangrantech.machines.supermb.SuperMbCore coreItem) {
+            if (!coreItem.checkStructureOnly(block)) {
+                tell(player, "§c结构不完整，先按半透明投影补齐方块。");
+            }
+        }
+
         List<Block> probes = findProbes(block.getLocation(), player);
         Inventory inv = buildProbeList(player, block, probes);
 
@@ -368,15 +376,21 @@ public final class KaiZaoZheScript implements NativeLifecycleScript {
             icon = icon.clone();
             icon.setAmount(1);
 
+            int mined = com.tangran.tangrantech.machines.geo.ProbeIndex
+                    .minedOf(probeLoc.getWorld().getName(), cx, cz, d.resource().id());
+            int remain = Math.max(0, d.amount() - mined);
+
             ItemMeta meta = icon.getItemMeta();
             if (meta != null) {
                 meta.setDisplayName(legacy(d.resource().name()));
-                meta.setLore(List.of(
-                        legacy("§7区块储量：§e" + d.amount()),
-                        legacy("§7单次开采：§f1 §7个"),
-                        legacy("§8资源 id：" + d.resource().id()),
-                        "",
-                        legacy("§e▶ 点击选定开采这种资源")));
+                List<String> lore = new ArrayList<>();
+                lore.add(legacy("§7剩余储量：§e" + remain + " §8/ §7总计 §f" + d.amount()));
+                lore.add(legacy("§7已采走：§f" + mined));
+                lore.add(legacy("§7单次开采：§f1 §7个"));
+                lore.add(legacy("§8资源 id：" + d.resource().id()));
+                lore.add("");
+                lore.add(legacy(remain <= 0 ? "§c已采完，换一种资源" : "§e▶ 点击选定开采这种资源"));
+                meta.setLore(lore);
                 icon.setItemMeta(meta);
             }
             inv.setItem(slot++, icon);

@@ -3,6 +3,7 @@ package com.tangran.tangrantech.native_scripts.portal;
 import com.tangran.tangrantech.TT;
 import com.tangran.tangrantech.machines.geo.GeoChunkTable;
 import com.tangran.tangrantech.machines.geo.GeoResource;
+import com.tangran.tangrantech.machines.geo.ProbeIndex;
 import com.tangran.tangrantech.machines.supermb.SuperMbCore;
 import com.tangran.tangrantech.machines.supermb.SuperMbRegistry;
 import com.tangran.tangrantech.machines.superblock.SuperStructure;
@@ -190,8 +191,11 @@ public final class StressSystem {
             return "§c该区块测不到这个资源了。";
         }
 
-        // 已采走多少（记在开凿者方块上，按资源 id 分开记）
-        int mined = readInt(core, DATA_MINED_PREFIX + resourceId.toUpperCase(Locale.ROOT), 0);
+        // 已采走多少：记在「世界+区块+资源」上，同区块所有开凿者共享同一份账
+        String world = probeLoc.getWorld().getName();
+        int cx = probeLoc.getBlockX() >> 4;
+        int cz = probeLoc.getBlockZ() >> 4;
+        int mined = ProbeIndex.minedOf(world, cx, cz, resourceId);
         int remain = total - mined;
         if (remain <= 0) {
             return "§c这个区块的资源已经采完了。";
@@ -229,8 +233,8 @@ public final class StressSystem {
             return "§c收集装置已满，本次产物作废。";
         }
 
-        // 记账：采走一个
-        writeInt(core, DATA_MINED_PREFIX + resourceId.toUpperCase(Locale.ROOT), mined + 1);
+        // 记账：采走一个（写进区块级账本，探测器/开凿者下次打开就能看到减少）
+        ProbeIndex.addMined(world, cx, cz, resourceId, 1);
         return "§a开采成功：§f" + res.name() + " §7(剩余 §e" + (remain - 1) + "§7) §8· §e40 糖力已耗尽";
     }
 

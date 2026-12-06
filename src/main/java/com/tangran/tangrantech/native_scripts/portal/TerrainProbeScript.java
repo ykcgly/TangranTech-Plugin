@@ -226,23 +226,34 @@ public final class TerrainProbeScript implements NativeLifecycleScript {
             icon = icon.clone();
             icon.setAmount(1);
 
+            int mined = ProbeIndex.minedOf(block.getWorld().getName(), cx, cz, d.resource().id());
+            int remain = Math.max(0, d.amount() - mined);
+
             ItemMeta meta = icon.getItemMeta();
             if (meta != null) {
                 meta.setDisplayName(legacy(d.resource().name()));
-                meta.setLore(List.of(
-                        legacy("§7当前区块储量：§e" + d.amount()),
-                        legacy("§7单次开采：§f1 §7个"),
-                        legacy("§8资源 id：" + d.resource().id())));
+                List<String> lore = new ArrayList<>();
+                lore.add(legacy("§7剩余储量：§e" + remain + " §8/ §7总计 §f" + d.amount()));
+                lore.add(legacy("§7已采走：§f" + mined));
+                lore.add(legacy("§7单次开采：§f1 §7个"));
+                lore.add(legacy("§8资源 id：" + d.resource().id()));
+                if (remain <= 0) lore.add(legacy("§c已采完"));
+                meta.setLore(lore);
                 icon.setItemMeta(meta);
             }
             inv.setItem(slot++, icon);
         }
 
         // 页脚信息
+        int remainTotal = 0;
+        for (GeoChunkTable.Deposit d : table.deposits()) {
+            remainTotal += Math.max(0,
+                    d.amount() - ProbeIndex.minedOf(block.getWorld().getName(), cx, cz, d.resource().id()));
+        }
         inv.setItem(45, named(Material.PAPER, "§7区块概览", List.of(
                 legacy("§7区块坐标：§f[" + cx + ", " + cz + "]"),
                 legacy("§7矿脉种类：§f" + table.deposits().size()),
-                legacy("§7储量总计：§f" + table.total()),
+                legacy("§7剩余总计：§f" + remainTotal + " §8/ §7原始 §f" + table.total()),
                 legacy("§8探测结果由区块种子确定性生成"))));
         inv.setItem(53, named(Material.REDSTONE, "§7电量", List.of(
                 legacy("§7当前：§e" + charge + " §7/ §e" + CAPACITY + " J"),

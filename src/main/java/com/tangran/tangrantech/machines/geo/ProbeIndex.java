@@ -10,6 +10,7 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.World;
@@ -75,6 +76,16 @@ public final class ProbeIndex {
                         + "PRIMARY KEY (owner, world, x, y, z))");
                 st.execute("CREATE INDEX IF NOT EXISTS idx_probes_owner ON probes(owner)");
                 st.execute("CREATE INDEX IF NOT EXISTS idx_probes_chunk ON probes(world, chunk_x, chunk_z)");
+                // 已采量：按「世界 + 区块 + 资源」记账。
+                // 记在区块上而不是开凿者方块上 —— 同一区块被多台开凿者采、
+                // 探测器被拆了重建，剩余量都必须一致。
+                st.execute("CREATE TABLE IF NOT EXISTS mined ("
+                        + "world TEXT NOT NULL,"
+                        + "chunk_x INTEGER NOT NULL,"
+                        + "chunk_z INTEGER NOT NULL,"
+                        + "resource TEXT NOT NULL,"
+                        + "amount INTEGER NOT NULL,"
+                        + "PRIMARY KEY (world, chunk_x, chunk_z, resource))");
             }
             TT.plugin.getLogger().info("probe_index.db: 地形探测器索引已就绪");
         } catch (Throwable t) {
@@ -216,6 +227,46 @@ public final class ProbeIndex {
             return rs.next() ? rs.getInt(1) : 0;
         } catch (SQLException e) {
             return 0;
+        }
+    }
+
+    // ==================================================================
+    // 已采量（区块级共享）
+    // ==================================================================
+
+    /** 某区块某种资源已经被采走多少。 */
+    public static synchronized int minedOf(String world, int chunkX, int chunkZ, String resourceId) {
+        if (conn == null || world == null || resourceId == null) return 0;
+        try (PreparedStatement ps = conn.prepareStatement(
+                "SELECT amount FROM mined WHERE world=? AND chunk_x=? AND chunk_z=? AND resource=?")) {
+            ps.setString(1, world);
+            ps.setInt(2, chunkX);
+            ps.setInt(3, chunkZ);
+            ps.setString(4, resourceId.toUpperCase(Locale.ROOT));
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? rs.getInt(1) : 0;
+            }
+        } catch (SQLException e) {
+            return 0;
+        }
+    }
+
+    /** 记一笔开采（累加）。 */
+    public static synchronized void addMined(String world, int chunkX, int chunkZ,
+                                             String resourceId, int delta) {
+        if (conn == null || world == null || resourceId == null || delta <= 0) return;
+        try (PreparedStatement ps = conn.prepareStatement(
+                "INSERT INTO mined(world,chunk_x,chunk_z,resource,amount) VALUES(?,?,?,?,?) "
+                        + "ON CONFLICT(world,chunk_x,chunk_z,resource) "
+                        + "DO UPDATE SET amount = amount + excluded.amount")) {
+            ps.setString(1, world);
+            ps.setInt(2, chunkX);
+            ps.setInt(3, chunkZ);
+            ps.setString(4, resourceId.toUpperCase(Locale.ROOT));
+            ps.setInt(5, delta);
+            ps.executeUpdate();
+        } catch (SQLException e) {
+            TT.log("probe_index 已采量写入失败: " + e.getMessage());
         }
     }
 
