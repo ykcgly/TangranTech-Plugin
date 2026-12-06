@@ -93,3 +93,8 @@ TR_ZKHCT_TYPE:
   name: "&f&l通过{#e879f9}&l终{#c026d3}&l刻{#7c3aed}&l合{#6366f1}&l成{#0ea5e9}&l台&f&l合成"
   material_type: mc
   material: crafter
+
+TR_KC_TYPE:
+  name: "&f&l通过{#0e839a}&l地{#1a95ad}&l形{#2ba0a6}&l探{#3dac9e}&l测{#4eb797}&l器&r与{#4d4d5c}&l开{#585c62}&l凿{#626a67}&l者&r开采"
+  material_type: mc
+  material: pointed_dripstone

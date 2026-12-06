@@ -341,12 +341,12 @@ public final class HeavenCurrencyScript implements NativeLifecycleScript {
             File dataFile = dataFile(name);
             if (AddonPaths.docExists(dataFile)) {
                 double old = getDaoyuan(name);
-                updateDaoyuanLore(item, name, old);
+                updateDaoyuanLore(item, name);
                 player.sendMessage(DY_PREFIX + "§a问天玉碟已重新绑定至 §e" + name
                         + " §a，已同步原有道源：§b" + num(old) + "道源");
             } else {
                 setDaoyuan(name, 0);
-                updateDaoyuanLore(item, name, 0);
+                updateDaoyuanLore(item, name);
                 player.sendMessage(DY_PREFIX + "§a问天玉碟已绑定至 §e" + name + " §a，初始道源：§b0");
             }
             openExchangeGui(player);
@@ -474,7 +474,13 @@ public final class HeavenCurrencyScript implements NativeLifecycleScript {
     }
 
     /** 刷新玉碟 lore 的器主 / 道源余额 / 功德余额三行（下标 2、3、4）。 */
-    private static void updateDaoyuanLore(ItemStack item, String playerName, double daoyuan) {
+    /** 刷新玉碟 lore。道源<b>一律从库现读</b>，保证显示与数据库一致。 */
+    private static void updateDaoyuanLore(ItemStack item, String playerName) {
+        updateDaoyuanLoreAt(item, playerName, getDaoyuan(playerName));
+    }
+
+    /** 显式给余额的版本（只在刚写完库、要立刻刷同一个值时用）。 */
+    private static void updateDaoyuanLoreAt(ItemStack item, String playerName, double daoyuan) {
         try {
             ItemMeta meta = item.getItemMeta();
             if (meta == null) return;
@@ -529,15 +535,16 @@ public final class HeavenCurrencyScript implements NativeLifecycleScript {
     }
 
     /** 把背包里所有该玩家的玉碟 lore 刷成最新余额。 */
-    private static void syncAllCards(org.bukkit.inventory.Inventory inv, String uuid,
-                                     String name, double newDaoyuan) {
+    /** 把背包里属于该玩家的玉碟 lore 刷成库里的最新余额。 */
+    private static void syncAllCards(org.bukkit.inventory.Inventory inv, String uuid, String name) {
         if (inv == null) return;
+        double exact = getDaoyuan(name);      // 读一次库，循环里复用
         for (int i = 0; i < inv.getSize(); i++) {
             ItemStack stack = inv.getItem(i);
             if (stack == null || stack.getType().isAir()) continue;
             String id = sfId(stack);
             if (id == null || !CARD_ID.equalsIgnoreCase(id)) continue;
-            if (uuid.equals(getCardOwner(stack))) updateDaoyuanLore(stack, name, newDaoyuan);
+            if (uuid.equals(getCardOwner(stack))) updateDaoyuanLoreAt(stack, name, exact);
         }
     }
 
@@ -636,7 +643,7 @@ public final class HeavenCurrencyScript implements NativeLifecycleScript {
             double newGongde = getGongde(name) + gainedGongde;
             setDaoyuan(name, newDaoyuan);
             setGongde(name, newGongde);
-            syncAllCards(player.getInventory(), uuid, name, newDaoyuan);
+            syncAllCards(player.getInventory(), uuid, name);
 
             try {
                 org.bukkit.Location loc = player.getLocation();
@@ -665,6 +672,222 @@ public final class HeavenCurrencyScript implements NativeLifecycleScript {
         } catch (Throwable t) {
             TT.log("天道货币兑换结算出错: " + t);
         }
+    }
+
+    // ------------------------------------------------------------------
+    // /tr sell 支持：可出售清单 + 一键出售 + 余额播报
+    //
+    // 与界面兑换共用同一套兑换表与消息文案，避免两处各写一套结算逻辑。
+    // 唯一的额外要求：物品必须与 Slimefun 注册的原始物品「完全一样」——
+    // 附魔 / 改名 / 改 lore / 加属性等任何 meta 改动都不收（isSimilar 比的就是这个）。
+    // ------------------------------------------------------------------
+
+    /** 一次出售的结算结果（供 /tr sell 播报）。 */
+    public record SellReport(
+            Map<String, Integer> sold,      // sfid → 卖出数量
+            double gainedDaoyuan,
+            double gainedGongde,
+            double newDaoyuan,
+            double newGongde,
+            int skipped,                    // 因被改动过而跳过（按数量计）
+            boolean nothing                 // 没有任何可出售物品
+    ) {}
+
+    /** 可出售的 sfid（道源表 ∪ 功德表），按字母序排好，供 tab 补全用。 */
+    public static List<String> sellableIds() {
+        java.util.TreeSet<String> ids = new java.util.TreeSet<>(EXCHANGE_RATES.keySet());
+        ids.addAll(GONGDE_RATES.keySet());
+        return new ArrayList<>(ids);
+    }
+
+    /** 该 sfid 能否出售（表里有没有）。 */
+    public static boolean isSellableId(String id) {
+        return id != null && (EXCHANGE_RATES.containsKey(id) || GONGDE_RATES.containsKey(id));
+    }
+
+    /** 物品中文名（补全提示 / 播报用）；没有登记就回退成 sfid。 */
+    public static String sellDisplayName(String id) {
+        return ITEM_NAMES.getOrDefault(id, id);
+    }
+
+    /** 把 sfid 归一化到兑换表里真正用的那个 key（大小写不一致时兜底）。 */
+    private static String rateId(String raw) {
+        if (raw == null || raw.isBlank()) return null;
+        if (isSellableId(raw)) return raw;
+        String up = raw.toUpperCase(java.util.Locale.ROOT);
+        return isSellableId(up) ? up : null;
+    }
+
+    /**
+     * 是否是「干净」的可出售物品：sfid 在兑换表里，且与 Slimefun 注册的原始物品完全一致。
+     *
+     * <p>拿不到原始物品时（SlimefunItem 未注册 / 取不到 item）退化为「只按 sfid 判定」，
+     * 宁可少拦一点，也不能因为取不到模板把正常材料挡在外面。</p>
+     */
+    public static boolean isSellableStack(ItemStack stack) {
+        if (stack == null || stack.getType().isAir()) return false;
+        String id = rateId(TT.sfIdOf(stack));
+        if (id == null) return false;
+        SlimefunItem sf = SlimefunItem.getById(id);
+        if (sf == null) return true;
+        ItemStack base = sf.getItem();
+        if (base == null) return true;
+        return sameForSale(stack, base);
+    }
+
+    /**
+     * 「完全一样」判定：只比<b>玩家改得动</b>的那些 meta。
+     *
+     * <p>不用 {@link ItemStack#isSimilar} —— 它连 PDC 一起比，而 Slimefun 原始模板与背包里
+     * 实际物品的 PDC 未必逐字节一致，会把正常材料误判成「改过」。这里逐项比附魔、显示名、
+     * lore、自定义模型数据、属性修饰、不可破坏标记，任何一项不同就算「不一样」。</p>
+     */
+    private static boolean sameForSale(ItemStack a, ItemStack b) {
+        if (a.getType() != b.getType()) return false;
+        ItemMeta ma = a.getItemMeta();
+        ItemMeta mb = b.getItemMeta();
+        if (ma == null || mb == null) return ma == mb;
+        try {
+            // 附魔
+            if (ma.hasEnchants() != mb.hasEnchants()) return false;
+            if (ma.hasEnchants() && !ma.getEnchants().equals(mb.getEnchants())) return false;
+            // 显示名（改名）
+            if (ma.hasDisplayName() != mb.hasDisplayName()) return false;
+            if (!java.util.Objects.equals(ma.getDisplayName(), mb.getDisplayName())) return false;
+            // lore
+            if (ma.hasLore() != mb.hasLore()) return false;
+            if (!java.util.Objects.equals(ma.getLore(), mb.getLore())) return false;
+            // 自定义模型数据
+            if (ma.hasCustomModelData() != mb.hasCustomModelData()) return false;
+            if (ma.hasCustomModelData() && ma.getCustomModelData() != mb.getCustomModelData()) return false;
+            // 属性修饰（背包里的属性加成）
+            if (!java.util.Objects.equals(ma.getAttributeModifiers(), mb.getAttributeModifiers())) return false;
+            // 不可破坏标记
+            if (ma.isUnbreakable() != mb.isUnbreakable()) return false;
+            return true;
+        } catch (Throwable ignored) {
+            return false;   // 比较出异常 → 保守判为「不是干净物品」，宁可少收
+        }
+    }
+
+    /**
+     * 卖掉玩家背包里的可兑换物品。
+     *
+     * @param filter {@code "all"} / {@code null} / 空白 = 全部；否则只卖这个 sfid（大小写不敏感）
+     */
+    public static SellReport sell(Player player, String filter) {
+        Map<String, Integer> sold = new LinkedHashMap<>();
+        if (player == null) {
+            return new SellReport(sold, 0, 0, 0, 0, 0, true);
+        }
+        String name = player.getName();
+        String uuid = player.getUniqueId().toString();
+
+        // 买卖都不再要求背包里有玉碟：货币以数据库里的实际余额为准。
+        // 玉碟只用于 /tr bind 解锁指令权限，以及右键开启兑换界面的入口。
+
+        String want = (filter == null || filter.isBlank() || "all".equalsIgnoreCase(filter))
+                ? null : rateId(filter);
+
+        double gainedDaoyuan = 0;
+        double gainedGongde = 0;
+        int skipped = 0;
+
+        Inventory inv = player.getInventory();
+        // 主背包 + 快捷栏（0..35）+ 副手（40）；盔甲槽不动，避免把身上穿着的装备卖掉
+        int[] slots = new int[37];
+        for (int i = 0; i < 36; i++) slots[i] = i;
+        slots[36] = 40;                       // 副手
+        for (int slot : slots) {
+            if (slot >= inv.getSize()) continue;
+            ItemStack stack = inv.getItem(slot);
+            if (stack == null || stack.getType().isAir()) continue;
+            String id = rateId(TT.sfIdOf(stack));
+            if (id == null) continue;
+            if (want != null && !want.equals(id)) continue;
+            if (!isSellableStack(stack)) {
+                skipped += stack.getAmount();       // 被改过（附魔/改名等）→ 不收
+                continue;
+            }
+            int amount = stack.getAmount();
+            Double dr = EXCHANGE_RATES.get(id);
+            Double gr = GONGDE_RATES.get(id);
+            if (dr != null) gainedDaoyuan += amount * dr;
+            if (gr != null) gainedGongde += amount * gr;
+            sold.merge(id, amount, Integer::sum);
+            inv.setItem(slot, null);
+        }
+
+        if (sold.isEmpty()) {
+            return new SellReport(sold, 0, 0, 0, 0, skipped, true);
+        }
+
+        double newDaoyuan = getDaoyuan(name);
+        double newGongde = getGongde(name);
+        if (gainedDaoyuan > 0) {
+            newDaoyuan += gainedDaoyuan;
+            setDaoyuan(name, newDaoyuan);
+        }
+        if (gainedGongde > 0) {
+            newGongde += gainedGongde;
+            setGongde(name, newGongde);
+        }
+        syncAllCards(player.getInventory(), uuid, name);
+
+        try {
+            org.bukkit.Location loc = player.getLocation();
+            loc.getWorld().spawnParticle(Particle.END_ROD, loc, 15, 0.4, 0.4, 0.4, 0.15);
+            loc.getWorld().playSound(loc, "entity.experience_orb.pickup", 0.6f, 1.3f);
+        } catch (Throwable ignored) {
+            // 特效失败不影响结算
+        }
+        return new SellReport(sold, gainedDaoyuan, gainedGongde, newDaoyuan, newGongde, skipped, false);
+    }
+
+    /** 出售结果播报——文案与界面兑换完全一致（同一前缀、同一句式）。 */
+    public static void sendSellMessage(Player player, SellReport r) {
+        if (r == null || player == null) return;
+
+        if (r.nothing() && r.skipped() == 0) {
+            player.sendMessage(DY_PREFIX + "§c背包里没有可兑换的材料！");
+            return;
+        }
+        if (r.sold().isEmpty()) {
+            player.sendMessage(DY_PREFIX + "§e跳过了 §c" + r.skipped()
+                    + " §e个物品：它们带有附魔 / 改名 / lore 改动，与兑换表里的原始物品不一致。");
+            return;
+        }
+
+        List<String> parts = new ArrayList<>();
+        for (Map.Entry<String, Integer> e : r.sold().entrySet()) {
+            parts.add("§b" + e.getValue() + "个 §e" + sellDisplayName(e.getKey()));
+        }
+        StringBuilder gain = new StringBuilder();
+        if (r.gainedDaoyuan() > 0) {
+            gain.append("获得 §b").append(num(r.gainedDaoyuan()))
+                    .append("道源§a，当前道源：§b").append(num(r.newDaoyuan())).append("道源§a；");
+        }
+        if (r.gainedGongde() > 0) {
+            gain.append("获得 §6").append(num(r.gainedGongde()))
+                    .append("功德§a，当前功德：§6").append(num(r.newGongde())).append("功德");
+        }
+        player.sendMessage(DY_PREFIX + "§a本次转化了 " + String.join("§a，", parts)
+                + "§a，" + gain);
+        if (r.skipped() > 0) {
+            player.sendMessage(DY_PREFIX + "§7另有 §c" + r.skipped()
+                    + " §7个物品因附魔 / 改名等改动被跳过。");
+        }
+    }
+
+    /** /tr account 的余额播报（与玉碟 lore 同一套数值来源）。 */
+    public static void sendAccountMessage(Player player) {
+        if (player == null) return;
+        String name = player.getName();
+        String exact = PlayerAssets.daoyuanExact(name);
+        double gongde = PlayerAssets.gongde(name);
+        player.sendMessage(DY_PREFIX + "§a器主：§e" + name);
+        player.sendMessage(DY_PREFIX + "§a道源余额：§b" + exact + "道源");
+        player.sendMessage(DY_PREFIX + "§a功德余额：§6" + num(gongde) + "功德");
     }
 
     // ------------------------------------------------------------------
@@ -770,3 +993,5 @@ public final class HeavenCurrencyScript implements NativeLifecycleScript {
         ACTIVE.clear();
     }
 }
+
+

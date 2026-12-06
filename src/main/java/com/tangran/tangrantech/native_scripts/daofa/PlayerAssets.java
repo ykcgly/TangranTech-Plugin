@@ -162,6 +162,34 @@ public final class PlayerAssets {
         save(playerName, data);
     }
 
+    // ==================================================================
+    // 交易权限（/tr bind 解锁）：存档为主、权限节点为辅
+    // ==================================================================
+
+    /**
+     * 是否已解锁 /tr sell 与 /tr account。
+     *
+     * <p>两个来源任一成立即可：库里的 {@code tradeUnlocked} 标记、或 LuckPerms 里的
+     * {@code tangrantech.trade.unlocked} 节点。认存档是为了「没装 LuckPerms 也能用」，
+     * 认节点是为了「服主能手动回收/补发」。</p>
+     */
+    public static boolean tradeUnlocked(String playerName) {
+        Object raw = load(playerName).get("tradeUnlocked");
+        if (raw instanceof Boolean b) return b;
+        if (raw instanceof String s) return "true".equalsIgnoreCase(s.trim());
+        if (raw instanceof Number n) return n.intValue() != 0;
+        return false;
+    }
+
+    /** 写入解锁标记（与权限节点搭配使用，任一成立即视为已解锁）。 */
+    public static void setTradeUnlocked(String playerName, boolean unlocked) {
+        if (playerName == null || playerName.isBlank()) return;
+        Map<String, Object> data = load(playerName);
+        data.put("tradeUnlocked", unlocked);
+        data.putIfAbsent("daoyuan", 0);
+        save(playerName, data);
+    }
+
     /**
      * 按 JS 的 {@code String(x)} 语义格式化：数字整数不带小数点，字符串保持原文。
      *
@@ -348,8 +376,23 @@ public final class PlayerAssets {
         return null;
     }
 
-    /** 刷新一块玉碟的器主 / 道源余额 / 功德余额三行 lore。 */
-    public static void updateCardLore(ItemStack item, String playerName, String daoyuanExact) {
+    /**
+     * 刷新一块玉碟的器主 / 道源余额 / 功德余额三行 lore。
+     *
+     * <p>道源<b>一律从库现读</b>，不吃调用方传进来的值 —— 保证 lore 显示永远等于
+     * 数据库里的真值（哪怕中间被控制台、其它脚本或直接改库改过）。</p>
+     */
+    public static void updateCardLore(ItemStack item, String playerName) {
+        updateCardLoreAt(item, playerName, daoyuanExact(playerName));
+    }
+
+    /**
+     * 刷新 lore（显式给余额）。
+     *
+     * <p>只在「刚写完库、马上刷同一个值」的场景用；其它场合请用
+     * {@link #updateCardLore(ItemStack, String)}，它内部从库读，不会和库不一致。</p>
+     */
+    private static void updateCardLoreAt(ItemStack item, String playerName, String daoyuanExactValue) {
         try {
             if (item == null) return;
             ItemMeta meta = item.getItemMeta();
@@ -361,7 +404,7 @@ public final class PlayerAssets {
             while (lore.size() < 5) lore.add(legacy("§7"));
 
             lore.set(LORE_OWNER_LINE, legacy("§f[§e器主§f]§b " + playerName));
-            lore.set(LORE_DAOYUAN_LINE, legacy("§f[§e道源余额§f]§b " + daoyuanExact + "道源"));
+            lore.set(LORE_DAOYUAN_LINE, legacy("§f[§e道源余额§f]§b " + daoyuanExactValue + "道源"));
             lore.set(LORE_GONGDE_LINE,
                     legacy("§f[§e功德余额§f]§6 " + jsNum(gongde(playerName)) + "功德"));
             meta.lore(lore);
@@ -371,7 +414,27 @@ public final class PlayerAssets {
         }
     }
 
-    /** 把背包里所有属于该玩家的玉碟 lore 刷成最新余额。 */
+    /** 兼容旧签名：显式给余额，内部转发。 */
+    public static void updateCardLore(ItemStack item, String playerName, String daoyuanExact) {
+        updateCardLoreAt(item, playerName, daoyuanExact);
+    }
+
+    /** 把背包里所有属于该玩家的玉碟 lore 刷成库里的最新余额。 */
+    public static void syncAllCards(Inventory inv, UUID uuid, String playerName) {
+        if (inv == null || uuid == null) return;
+        String want = uuid.toString();
+        String exact = daoyuanExact(playerName);      // 只读一次库，循环里复用
+        for (int i = 0; i < inv.getSize(); i++) {
+            ItemStack stack = inv.getItem(i);
+            if (stack == null || stack.getType().isAir()) continue;
+            String id = com.tangran.tangrantech.TT.sfIdOf(stack);
+            if (id == null || !CARD_ID.equalsIgnoreCase(id)) continue;
+            String owner = cardOwner(stack);
+            if (owner != null && owner.equals(want)) updateCardLoreAt(stack, playerName, exact);
+        }
+    }
+
+    /** 兼容旧签名：调用方给的余额只用于「刚写完库」的场景，否则请用三参数版本。 */
     public static void syncAllCards(Inventory inv, UUID uuid, String playerName, String daoyuanExact) {
         if (inv == null || uuid == null) return;
         String want = uuid.toString();
@@ -381,7 +444,7 @@ public final class PlayerAssets {
             String id = com.tangran.tangrantech.TT.sfIdOf(stack);
             if (id == null || !CARD_ID.equalsIgnoreCase(id)) continue;
             String owner = cardOwner(stack);
-            if (owner != null && owner.equals(want)) updateCardLore(stack, playerName, daoyuanExact);
+            if (owner != null && owner.equals(want)) updateCardLoreAt(stack, playerName, daoyuanExact);
         }
     }
 

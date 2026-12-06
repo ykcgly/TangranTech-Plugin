@@ -1,11 +1,27 @@
 package com.tangran.tangrantech.command;
 
 import com.tangran.tangrantech.TT;
+import com.tangran.tangrantech.load.MissingItems;
+import com.tangran.tangrantech.load.Read;
+import com.tangran.tangrantech.load.Yaml;
+import com.tangran.tangrantech.native_scripts.daofa.AscensionPathScript;
+import com.tangran.tangrantech.native_scripts.daofa.HeavenCurrencyScript;
+import com.tangran.tangrantech.native_scripts.daofa.LifeshopCatalog;
+import com.tangran.tangrantech.native_scripts.daofa.LifeshopScript;
+import com.tangran.tangrantech.native_scripts.daofa.PillsScript;
+import com.tangran.tangrantech.native_scripts.daofa.PlayerAssets;
+import com.tangran.tangrantech.native_scripts.daofa.RealmScript;
 import com.tangran.tangrantech.util.AddonPaths;
 import com.tangran.tangrantech.util.Perms;
+import com.tangran.tangrantech.util.Stacks;
 import com.tangran.tangrantech.util.Store;
 import java.io.File;
+import java.lang.management.ManagementFactory;
+import java.lang.management.RuntimeMXBean;
+import java.math.BigDecimal;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -17,24 +33,32 @@ import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
 import org.bukkit.command.TabCompleter;
 import org.bukkit.entity.Player;
+import org.bukkit.inventory.ItemStack;
 
 /**
  * {@code /tr} —— 糖然科技管理指令。
  *
- * <h2>{@code /tr import}</h2>
- * <p>把 <b>RSC 版</b>的玩家数据（{@code plugins/RykenSlimeCustomizer/addon_configs/糖然科技/**}）
- * 导进本插件现在的 SQLite 文档库。默认只<b>预览</b>：扫描、统计、列出样例，一个字节都不写；
- * 确认无误后加 {@code --apply} 才会落库。</p>
+ * <h2>子命令</h2>
+ * <table border="1">
+ *   <caption>子命令表</caption>
+ *   <tr><th>子命令</th><th>权限</th><th>作用</th></tr>
+ *   <tr><td>{@code help}</td><td>无</td><td>列出你有权使用的子命令</td></tr>
+ *   <tr><td>{@code import}</td><td>{@code tangrantech.command.import}</td><td>把 RSC 版玩家数据导入 SQLite（默认预览）</td></tr>
+ *   <tr><td>{@code reload}</td><td>{@code tangrantech.admin}</td><td>清空运行期缓存（Yaml / 皮肤贴图 / 外观索引）并报告 jar 状态</td></tr>
+ * </table>
  *
- * <pre>
- * /tr import                     预览 RSC 数据（默认源目录）
- * /tr import --apply             真正写入
- * /tr import --source &lt;目录&gt;     指定源目录（例如把 RSC 数据拷到别处）
- * /tr import --only 境界,储物空间  只导这些命名空间
- * /tr import --overwrite         库里已有同键时用 RSC 数据覆盖（默认跳过，保护现有进度）
- * </pre>
- *
- * <p>权限：{@code tangrantech.command.import} 或 OP，控制台永远可用。</p>
+ * <h2>为什么没有「热重载物品」</h2>
+ * <p>三条硬限制，不是没实现：</p>
+ * <ol>
+ *   <li>Slimefun 的物品注册<b>不可撤销</b>：{@code SlimefunItem.register()} 开头就
+ *       {@code getById(itemID)} 查重，已存在直接拒绝，没有 unregister API。所以重新
+ *       {@code loadAll()} 无法更新物品定义，只会被 Slimefun 挡回来。</li>
+ *   <li>JVM 无法卸载已加载的类：换掉 jar 上的 {@code .class} 也不会重新加载，
+ *       改 Java 代码只能重启。</li>
+ *   <li>content/*.yml 被打进 jar 根目录（{@code getResource}），改它同样要重新构建。</li>
+ * </ol>
+ * <p>所以这个插件里「重载」只能清掉<b>运行期缓存</b>；物品 / 配方 / Java 代码的改动
+ * 必须重启服务器才生效。</p>
  */
 public final class TrCommand implements CommandExecutor, TabCompleter {
 
@@ -46,6 +70,27 @@ public final class TrCommand implements CommandExecutor, TabCompleter {
 
     /** RSC 数据在插件目录下的相对路径。 */
     private static final String RSC_DATA = "addon_configs/糖然科技";
+
+    /** 子命令 → 所需权限节点；{@code null} = 不需要权限。 */
+    private static String subPerm(String sub) {
+        if (sub == null) return null;
+        return switch (sub.toLowerCase(Locale.ROOT)) {
+            case "import" -> Perms.NODE_IMPORT;
+            case "reload", "give", "set" -> Perms.NODE_ADMIN;
+            default -> null;                       // help / sell / account 等公开子命令
+        };
+    }
+
+    /** 全部子命令（顺序即 tab 补全顺序）。 */
+    private static final String[] SUBS = {"help", "bind", "account", "sell", "buy", "give", "set", "import", "reload"};
+
+    /** 九种异火 id（异火权限的写入单位）。 */
+    private static final String[] YANHUO_IDS = {
+            "TR_YH01", "TR_YH02", "TR_YH03", "TR_YH04", "TR_YH05",
+            "TR_YH06", "TR_YH07", "TR_YH08", "TR_YH09"};
+
+    /** 未解锁交易权限时的提示（颜色按需求指定：暗红→白→暗红）。 */
+    private static final String LOCK_MSG = "§4§l请手持问天玉碟输入§f§l/tr bind§4§l解锁权限";
 
     /**
      * 候选源目录（按优先级）：
@@ -72,42 +117,803 @@ public final class TrCommand implements CommandExecutor, TabCompleter {
 
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
-        if (!checkPerm(sender)) return true;
-        if (args.length == 0 || !"import".equalsIgnoreCase(args[0])) {
-            usage(sender, label);
+        if (args.length == 0) {
+            help(sender, label);
             return true;
         }
-        return importData(sender, label, args);
+        String sub = args[0].toLowerCase(Locale.ROOT);
+        // 未知子命令：不报错，直接给帮助（避免手滑就被骂）
+        if ("help".equals(sub)) {
+            help(sender, label);
+            return true;
+        }
+        if (!checkSubPerm(sender, sub)) return true;
+        switch (sub) {
+            case "bind" -> {
+                return doBind(sender);
+            }
+            case "account" -> {
+                return doAccount(sender);
+            }
+            case "sell" -> {
+                return doSell(sender, label, args);
+            }
+            case "buy" -> {
+                return doBuy(sender, label, args);
+            }
+            case "give" -> {
+                return doGive(sender, label, args);
+            }
+            case "set" -> {
+                return doSet(sender, label, args);
+            }
+            case "import" -> {
+                return importData(sender, label, args);
+            }
+            case "reload" -> {
+                return doReload(sender, label);
+            }
+            default -> {
+                help(sender, label);
+                return true;
+            }
+        }
     }
 
-    private boolean checkPerm(CommandSender sender) {
+    // ==================================================================
+    // 交易权限（/tr bind 解锁 /tr sell 与 /tr account）
+    // ==================================================================
+
+    /** 是否已解锁：权限节点 或 库里的 tradeUnlocked 标记，任一成立即可。 */
+    private static boolean isTradeUnlocked(Player player) {
+        if (player == null) return false;
+        if (Perms.has(player, Perms.NODE_TRADE)) return true;
+        return PlayerAssets.tradeUnlocked(player.getName());
+    }
+
+    /** 手持物是不是问天玉碟。 */
+    private static boolean isCard(ItemStack stack) {
+        if (stack == null || stack.getType().isAir()) return false;
+        String id = TT.sfIdOf(stack);
+        return id != null && PlayerAssets.CARD_ID.equalsIgnoreCase(id);
+    }
+
+    /**
+     * 交易类子命令的准入闸门。
+     *
+     * <p>未解锁 → 提示「请手持问天玉碟输入 /tr bind 解锁权限」并拦下；
+     * 控制台执行 → 直接说明只能在游戏内用（这些指令都依赖「你是谁」）。</p>
+     */
+    private boolean requireTradeUnlocked(CommandSender sender) {
+        if (!(sender instanceof Player player)) {
+            sender.sendMessage("§c这个子命令只能在游戏里执行（需要知道自己是谁）。");
+            return false;
+        }
+        if (isTradeUnlocked(player)) return true;
+        player.sendMessage(LOCK_MSG);
+        return false;
+    }
+
+    // ==================================================================
+    // bind —— 消耗一块手持的问天玉碟，永久解锁 sell / account
+    // ==================================================================
+
+    private boolean doBind(CommandSender sender) {
+        if (!(sender instanceof Player player)) {
+            sender.sendMessage("§c这个子命令只能在游戏里执行（要扣你手持的玉碟）。");
+            return true;
+        }
+        String name = player.getName();
+
+        // 已解锁：不再扣任何东西
+        if (isTradeUnlocked(player)) {
+            player.sendMessage("§e§l您已绑定问天玉碟!");
+            return true;
+        }
+
+        // 未解锁：必须手持玉碟
+        ItemStack hand = player.getInventory().getItemInMainHand();
+        if (!isCard(hand)) {
+            player.sendMessage(LOCK_MSG);
+            return true;
+        }
+
+        // 扣除一块（堆叠只剩 1 个就直接清空主手）
+        int amount = hand.getAmount();
+        if (amount > 1) {
+            hand.setAmount(amount - 1);
+        } else {
+            player.getInventory().setItemInMainHand(null);
+        }
+
+        // 解锁：写库（存档为准）+ 发权限节点（服主可回收/补发）
+        PlayerAssets.setTradeUnlocked(name, true);
+        Perms.grant(player, Perms.NODE_TRADE, true);
+
+        try {
+            player.playSound(player.getLocation(), "entity.player.levelup", 0.7f, 1.2f);
+        } catch (Throwable ignored) {
+            // 音效失败不影响解锁
+        }
+        player.sendMessage("§a§l已消耗 1 块问天玉碟，解锁 §f§l/tr sell §a§l与 §f§l/tr account§a§l！");
+        player.sendMessage("§7余额以数据库为准；玉碟不再需要放在背包里。");
+        return true;
+    }
+
+    // ==================================================================
+    // account —— 查看自己的道源 / 功德
+    // ==================================================================
+
+    private boolean doAccount(CommandSender sender) {
+        if (!requireTradeUnlocked(sender)) return true;
+        HeavenCurrencyScript.sendAccountMessage((Player) sender);
+        return true;
+    }
+
+    // ==================================================================
+    // sell —— 出售背包里的可兑换材料
+    // ==================================================================
+
+    private boolean doSell(CommandSender sender, String label, String[] args) {
+        if (!requireTradeUnlocked(sender)) return true;
+        Player player = (Player) sender;
+        String filter = args.length > 1 ? args[1] : "all";
+        if (args.length > 2) {
+            sender.sendMessage("§c用法：§f/" + label + " sell [all|sfid]");
+            return true;
+        }
+        // 指定了 sfid 但表里没有 → 直接说清楚，别让玩家以为卖成功了
+        if (!"all".equalsIgnoreCase(filter)
+                && !HeavenCurrencyScript.isSellableId(filter)
+                && !HeavenCurrencyScript.isSellableId(filter.toUpperCase(Locale.ROOT))) {
+            sender.sendMessage("§c§f" + filter + "§c 不是可兑换的物品。");
+            sender.sendMessage("§7用 §f/" + label + " sell §7按 Tab 看可出售清单，或 §f/" + label
+                    + " sell all §7全部出售。");
+            return true;
+        }
+        HeavenCurrencyScript.sendSellMessage(player, HeavenCurrencyScript.sell(player, filter));
+        return true;
+    }
+
+    // ==================================================================
+    // buy —— 打开浮生当铺 / 直接买某个商品
+    // ==================================================================
+
+    private boolean doBuy(CommandSender sender, String label, String[] args) {
+        if (!requireTradeUnlocked(sender)) return true;
+        Player player = (Player) sender;
+
+        // /tr buy → 打开主界面
+        if (args.length == 1) {
+            LifeshopScript.openShop(player);
+            return true;
+        }
+        if (args.length > 3) {
+            sender.sendMessage("§c用法：§f/" + label + " buy §7（打开界面）");
+            sender.sendMessage("§7　　　§f/" + label + " buy <id|中文名> [数量]");
+            return true;
+        }
+
+        String key = args[1];
+        LifeshopCatalog.Def def = LifeshopCatalog.find(key);
+        if (def == null) {
+            sender.sendMessage("§c没有找到商品：§f" + key);
+            sender.sendMessage("§7用 §f/" + label + " buy §7按 Tab 列可用 id，"
+                    + "或直接打中文名（如 §f钻石§7 / §f太虚枢机§7）。");
+            return true;
+        }
+
+        int amount = 1;
+        if (args.length == 3) {
+            try {
+                amount = Integer.parseInt(args[2]);
+            } catch (NumberFormatException e) {
+                sender.sendMessage("§c数量必须是正整数：§f" + args[2]);
+                return true;
+            }
+            if (amount <= 0) {
+                sender.sendMessage("§c数量必须大于 0。");
+                return true;
+            }
+        }
+        LifeshopScript.buyDirect(player, def, amount);
+        return true;
+    }
+
+    // ==================================================================
+    // 管理指令公共件（give / set）
+    // ==================================================================
+
+    /** 控制台天然放行；玩家需要 OP 或 tangrantech.admin。 */
+    private static boolean isAdmin(CommandSender sender) {
+        if (!(sender instanceof Player player)) return true;
+        return Perms.admin(player);
+    }
+
+    /** 取在线目标玩家；取不到就提示并返回 null。 */
+    private static Player targetOrNull(CommandSender sender, String rawName) {
+        Player target = Bukkit.getPlayerExact(rawName);
+        if (target == null) {
+            sender.sendMessage("§c玩家 §f" + rawName + " §c不在线（这些数据要落到在线玩家的存档上）。");
+        }
+        return target;
+    }
+
+    // ==================================================================
+    // give —— 给货币数值 / 给丹药实物
+    // ==================================================================
+
+    private boolean doGive(CommandSender sender, String label, String[] args) {
+        if (!isAdmin(sender)) {
+            sender.sendMessage("§c只有管理员能使用这个子命令。");
+            return true;
+        }
+        if (args.length < 4) {
+            sender.sendMessage("§6§l/tr give §7（管理）");
+            sender.sendMessage("§f/" + label + " give <玩家> huobi <daoyuan|gongde> <数量>");
+            sender.sendMessage("§f/" + label + " give <玩家> danyao <丹药id|中文名> <品阶> [数量]");
+            sender.sendMessage("§8  品阶：" + String.join(" / ", PillsScript.qualities())
+                    + "（默认无暇）");
+            return true;
+        }
+        Player target = targetOrNull(sender, args[1]);
+        if (target == null) return true;
+
+        String kind = args[2].toLowerCase(Locale.ROOT);
+        switch (kind) {
+            case "huobi" -> {
+                return giveCurrency(sender, target, args);
+            }
+            case "danyao" -> {
+                return givePill(sender, target, args);
+            }
+            default -> {
+                sender.sendMessage("§cgive 只支持 §fhuobi§c 与 §fdanyao§c；"
+                        + "异火 / 丹方 / 升维 / 境界 / 属性 请用 §f/" + label + " set§c。");
+                return true;
+            }
+        }
+    }
+
+    /** /tr give <玩家> huobi <daoyuan|gongde> <数量> */
+    private boolean giveCurrency(CommandSender sender, Player target, String[] args) {
+        if (args.length < 5) {
+            sender.sendMessage("§c用法：§f/tr give " + target.getName()
+                    + " huobi <daoyuan|gongde> <数量>");
+            return true;
+        }
+        String which = args[3].toLowerCase(Locale.ROOT);
+        double amount;
+        try {
+            amount = Double.parseDouble(args[4]);
+        } catch (NumberFormatException e) {
+            sender.sendMessage("§c数量必须是数字：§f" + args[4]);
+            return true;
+        }
+        if (amount <= 0) {
+            sender.sendMessage("§c数量必须大于 0。");
+            return true;
+        }
+        String name = target.getName();
+        try {
+            if ("daoyuan".equals(which)) {
+                // 道源走字符串 + BigDecimal，避免大额余额被 double 吃掉尾数
+                BigDecimal before = new BigDecimal(PlayerAssets.daoyuanExact(name));
+                BigDecimal after = before.add(BigDecimal.valueOf(amount));
+                PlayerAssets.setDaoyuanExact(name, after.toPlainString());
+                PlayerAssets.syncAllCards(target.getInventory(), target.getUniqueId(), name);
+                sender.sendMessage("§a已给 §e" + name + " §b" + trim(amount) + "§a 道源 → 当前 §b"
+                        + after.toPlainString() + "§a 道源");
+                target.sendMessage("§b[道源] 管理员为你增加了 §f" + trim(amount)
+                        + "§b 道源，当前 §f" + after.toPlainString() + "§b 道源。");
+            } else if ("gongde".equals(which)) {
+                double after = PlayerAssets.gongde(name) + amount;
+                PlayerAssets.setGongde(name, after);
+                PlayerAssets.syncAllCards(target.getInventory(), target.getUniqueId(), name);
+                sender.sendMessage("§a已给 §e" + name + " §6" + trim(amount) + "§a 功德 → 当前 §6"
+                        + trim(after) + "§a 功德");
+                target.sendMessage("§b[道源] 管理员为你增加了 §f" + trim(amount)
+                        + "§b 功德，当前 §f" + trim(after) + "§b 功德。");
+            } else {
+                sender.sendMessage("§c只支持 §fdaoyuan§c 或 §fgongde§c。");
+            }
+        } catch (Throwable t) {
+            TT.log("[tr give] 发放货币失败: " + t);
+            sender.sendMessage("§c发放失败：" + t.getMessage());
+        }
+        return true;
+    }
+
+    /** /tr give <玩家> danyao <丹药id|中文名> [品阶] [数量] */
+    private boolean givePill(CommandSender sender, Player target, String[] args) {
+        if (args.length < 5) {
+            sender.sendMessage("§c用法：§f/tr give " + target.getName()
+                    + " danyao <丹药id|中文名> <品阶> [数量]");
+            sender.sendMessage("§7品阶：§f" + String.join(" / ", PillsScript.qualities())
+                    + "§7（不给品阶时默认 §f无暇§7，数量默认 1）");
+            return true;
+        }
+
+        String pillId = PillsScript.resolvePillId(args[3]);
+        if (pillId == null) {
+            sender.sendMessage("§c没有这个丹药：§f" + args[3]);
+            sender.sendMessage("§7可用：§f" + String.join("、", PillsScript.pillIds())
+                    + "§7，或中文名如 §f灵蕴丹§7。");
+            return true;
+        }
+
+        // 第 5 位可能是品阶，也可能是（旧用法的）数量
+        String quality;
+        int amount;
+        String fourth = args[4];
+        boolean fourthIsNumber = fourth.matches("\\d+");
+
+        if (fourthIsNumber) {
+            // 兼容旧写法 /tr give p danyao Tr_dy01 5 → 5 颗，默认品阶
+            amount = Integer.parseInt(fourth);
+            quality = PillsScript.DEFAULT_QUALITY;
+            if (args.length >= 6) {
+                String q = PillsScript.resolveQuality(args[5]);
+                if (q == null) {
+                    sender.sendMessage("§c未知品阶：§f" + args[5]);
+                    sender.sendMessage("§7品阶：§f" + String.join(" / ", PillsScript.qualities()));
+                    return true;
+                }
+                quality = q;
+            }
+        } else {
+            String q = PillsScript.resolveQuality(fourth);
+            if (q == null) {
+                sender.sendMessage("§c未知品阶：§f" + fourth);
+                sender.sendMessage("§7品阶：§f" + String.join(" / ", PillsScript.qualities())
+                        + "§7；数量请写在品阶后面，如 §f/tr give " + target.getName()
+                        + " danyao Tr_dy01 无暇 8");
+                return true;
+            }
+            quality = q;
+            amount = 1;
+            if (args.length >= 6) {
+                try {
+                    amount = Integer.parseInt(args[5]);
+                } catch (NumberFormatException e) {
+                    sender.sendMessage("§c数量必须是整数：§f" + args[5]);
+                    return true;
+                }
+            }
+        }
+
+        if (amount <= 0) {
+            sender.sendMessage("§c数量必须大于 0。");
+            return true;
+        }
+
+        int left = amount;
+        int given = 0;
+        while (left > 0) {
+            ItemStack stack = PillsScript.createPill(pillId, quality, left);
+            if (stack == null) break;
+            int n = stack.getAmount();
+            Map<Integer, ItemStack> leftover = target.getInventory().addItem(stack);
+            int failed = 0;
+            for (ItemStack rest : leftover.values()) {
+                if (rest != null) failed += rest.getAmount();
+            }
+            given += n - failed;
+            if (failed > 0) break;          // 背包塞不下就停，不掉地上
+            left -= n;
+        }
+
+        String pillName = PillsScript.pillNameOf(pillId);
+        String label = (pillName == null ? pillId : pillName);
+        if (given <= 0) {
+            sender.sendMessage("§c" + target.getName() + " 的背包已满，没有发放任何丹药。");
+            return true;
+        }
+        sender.sendMessage("§a已给 §e" + target.getName() + " §f" + given + " §a颗 §d" + label
+                + " §7（" + quality + "）"
+                + (given < amount ? "§7 背包空间不足，只发了 " + given + "/" + amount : ""));
+        target.sendMessage("§d[丹药] 管理员给予 §f" + given + " §d颗 §f" + label
+                + " §7（" + quality + "）§d。");
+        return true;
+    }
+
+    // ==================================================================
+    // set —— 异火 / 丹方 / 升维之路 / 境界 / 属性
+    // ==================================================================
+
+    private boolean doSet(CommandSender sender, String label, String[] args) {
+        if (!isAdmin(sender)) {
+            sender.sendMessage("§c只有管理员能使用这个子命令。");
+            return true;
+        }
+        if (args.length < 4) {
+            sender.sendMessage("§6§l/tr set §7（管理）");
+            sender.sendMessage("§f/" + label + " set <玩家> yihuo <异火id|all>");
+            sender.sendMessage("§f/" + label + " set <玩家> danfang <丹方id|all>");
+            sender.sendMessage("§f/" + label + " set <玩家> stage <第几步>");
+            sender.sendMessage("§f/" + label + " set <玩家> jingjie <dandao|xiulian> <等级>");
+            sender.sendMessage("§f/" + label + " set <玩家> attr <属性id|名称> <数值>");
+            return true;
+        }
+        Player target = targetOrNull(sender, args[1]);
+        if (target == null) return true;
+
+        String kind = args[2].toLowerCase(Locale.ROOT);
+        switch (kind) {
+            case "yihuo" -> {
+                return setYanhuo(sender, target, args);
+            }
+            case "danfang" -> {
+                return setDanfang(sender, target, args);
+            }
+            case "stage" -> {
+                return setStage(sender, target, args);
+            }
+            case "jingjie" -> {
+                return setJingjie(sender, target, args);
+            }
+            case "attr" -> {
+                return setAttr(sender, target, args);
+            }
+            default -> {
+                sender.sendMessage("§c未知分类：§f" + args[2]);
+                sender.sendMessage("§7可用：§fyihuo / danfang / stage / jingjie / attr");
+                return true;
+            }
+        }
+    }
+
+    /** /tr set <玩家> yihuo <异火id|all> */
+    private boolean setYanhuo(CommandSender sender, Player target, String[] args) {
+        String name = target.getName();
+        if ("all".equalsIgnoreCase(args[3])) {
+            for (String id : YANHUO_IDS) PlayerAssets.addYanhuo(name, id);
+            sender.sendMessage("§a已给 §e" + name + " §a全部 " + YANHUO_IDS.length + " 种异火权限。");
+            target.sendMessage("§c[异火] 管理员为你解锁了全部异火。");
+            return true;
+        }
+        String id = args[3].toUpperCase(Locale.ROOT);
+        boolean known = false;
+        for (String y : YANHUO_IDS) {
+            if (y.equalsIgnoreCase(id)) {
+                known = true;
+                break;
+            }
+        }
+        if (!known) {
+            sender.sendMessage("§c未知异火 id：§f" + args[3]);
+            sender.sendMessage("§7可用：§f" + String.join("、", YANHUO_IDS) + "§7，或 §fall");
+            return true;
+        }
+        PlayerAssets.addYanhuo(name, id);
+        sender.sendMessage("§a已给 §e" + name + " §a异火权限 §f" + id);
+        target.sendMessage("§c[异火] 管理员为你解锁了异火 §f" + id + "§c。");
+        return true;
+    }
+
+    /** /tr set <玩家> danfang <丹方id|all> */
+    private boolean setDanfang(CommandSender sender, Player target, String[] args) {
+        String name = target.getName();
+        List<String> ids = PillsScript.pillIds();
+        if ("all".equalsIgnoreCase(args[3])) {
+            for (String id : ids) PlayerAssets.addDanfang(name, id);
+            sender.sendMessage("§a已给 §e" + name + " §a全部 " + ids.size() + " 种丹方权限。");
+            target.sendMessage("§d[丹方] 管理员为你解锁了全部丹方。");
+            return true;
+        }
+        String id = PillsScript.resolvePillId(args[3]);
+        if (id == null) {
+            sender.sendMessage("§c未知丹方：§f" + args[3]);
+            sender.sendMessage("§7可用：§f" + String.join("、", ids) + "§7，或 §fall");
+            return true;
+        }
+        PlayerAssets.addDanfang(name, id);
+        String label = PillsScript.pillNameOf(id);
+        sender.sendMessage("§a已给 §e" + name + " §a丹方权限 §f" + id
+                + (label == null ? "" : "§7（" + label + "）"));
+        target.sendMessage("§d[丹方] 管理员为你解锁了丹方 §f" + (label == null ? id : label) + "§d。");
+        return true;
+    }
+
+    /** /tr set <玩家> stage <第几步> */
+    private boolean setStage(CommandSender sender, Player target, String[] args) {
+        int stage;
+        try {
+            stage = Integer.parseInt(args[3]);
+        } catch (NumberFormatException e) {
+            sender.sendMessage("§c步数必须是整数：§f" + args[3]);
+            return true;
+        }
+        int max = AscensionPathScript.stageCount();
+        if (stage < 0 || stage > max) {
+            sender.sendMessage("§c步数范围 0~" + max + "（共 " + max + " 步）。");
+            return true;
+        }
+        AscensionPathScript.StageGrant result = AscensionPathScript.grantStage(target, stage);
+        if (result == null) {
+            sender.sendMessage("§c设置失败，请查日志。");
+            return true;
+        }
+
+        // 阶段号与任务完成标记是一起动的，提示里两个方向都要说清楚
+        StringBuilder detail = new StringBuilder();
+        if (result.completedTasks() > 0) {
+            detail.append("，补完 §f").append(result.completedTasks()).append(" §a个任务（奖励已发放）");
+        }
+        if (result.revokedTasks() > 0) {
+            detail.append("，撤销 §c").append(result.revokedTasks()).append(" §a个任务标记（已发奖励不回收）");
+        }
+        if (result.bossReadyCleared()) {
+            detail.append("，§c一并收回了 BOSS 挑战资格");
+        }
+
+        sender.sendMessage("§a已把 §e" + target.getName() + " §a的升维之路设到第 §f" + stage
+                + " §a步" + detail + "。");
+
+        if (stage > 0) {
+            String taskName = AscensionPathScript.taskNameOfStage(stage);
+            target.sendMessage("§d[升维] 管理员把你" + (result.revokedTasks() > 0 ? "回退到" : "推进到")
+                    + "第 §f" + stage + " §d步"
+                    + (taskName == null ? "" : "（当前阶段：§f" + taskName + "§d）") + "。");
+        } else {
+            target.sendMessage("§d[升维] 管理员把你的升维进度重置到第 0 步。");
+        }
+        return true;
+    }
+
+    /** /tr set <玩家> jingjie <dandao|xiulian> <等级> */
+    private boolean setJingjie(CommandSender sender, Player target, String[] args) {
+        if (args.length < 5) {
+            sender.sendMessage("§c用法：§f/tr set " + target.getName()
+                    + " jingjie <dandao|xiulian> <等级>");
+            return true;
+        }
+        int level;
+        try {
+            level = Integer.parseInt(args[4]);
+        } catch (NumberFormatException e) {
+            sender.sendMessage("§c等级必须是整数：§f" + args[4]);
+            return true;
+        }
+        String which = args[3].toLowerCase(Locale.ROOT);
+
+        if ("dandao".equals(which)) {
+            int max = PillsScript.maxDanRank();
+            if (level < 0 || level > max) {
+                sender.sendMessage("§c丹道境界范围 0~" + max + "（0=未入阶 … " + max + "="
+                        + PillsScript.danRankName(max) + "）。");
+                return true;
+            }
+            int exp = PillsScript.setDanRank(target.getName(), level);
+            if (exp < 0) {
+                sender.sendMessage("§c设置失败：存档写入未生效，请查日志。");
+                return true;
+            }
+            String rank = PillsScript.danRankName(level);
+            sender.sendMessage("§a已把 §e" + target.getName() + " §a的丹道境界设为 §6" + rank
+                    + "§a（熟练度 §f" + exp + "§a）");
+            target.sendMessage("§6[丹道] 管理员把你的丹道境界设为 §f" + rank + "§6。");
+            return true;
+        }
+        if ("xiulian".equals(which)) {
+            int max = RealmScript.maxRealmLevel();
+            if (level < 0 || level > max) {
+                sender.sendMessage("§c修炼境界范围 0~" + max + "（0="
+                        + RealmScript.realmNameOf(0) + " … " + max + "="
+                        + RealmScript.realmNameOf(max) + "）。");
+                return true;
+            }
+            if (!RealmScript.setRealmLevel(target, level)) {
+                sender.sendMessage("§c设置失败：§f" + target.getName()
+                        + "§c 还没有开辟境界（需先用道具开辟）。");
+                return true;
+            }
+            String rank = RealmScript.realmNameOf(level);
+            sender.sendMessage("§a已把 §e" + target.getName() + " §a的修炼境界设为 §d" + rank);
+            target.sendMessage("§d[境界] 管理员把你的修炼境界设为 §f" + rank + "§d。");
+            return true;
+        }
+        sender.sendMessage("§c只支持 §fdandao§c（丹帝体系）或 §fxiulian§c（糖帝体系）。");
+        return true;
+    }
+
+    /** /tr set <玩家> attr <属性id|名称> <数值> */
+    private boolean setAttr(CommandSender sender, Player target, String[] args) {
+        if (args.length < 5) {
+            sender.sendMessage("§c用法：§f/tr set " + target.getName() + " attr <属性> <数值>");
+            sender.sendMessage("§7属性可用 id §fTr_dy01~Tr_dy09§7 或中文名，如 §f灵露润体");
+            return true;
+        }
+        int value;
+        try {
+            value = Integer.parseInt(args[4]);
+        } catch (NumberFormatException e) {
+            sender.sendMessage("§c数值必须是整数：§f" + args[4]);
+            return true;
+        }
+        if (value < 0) {
+            sender.sendMessage("§c数值不能为负。");
+            return true;
+        }
+        String attrId = RealmScript.resolveAttrId(args[3]);
+        if (attrId == null) {
+            sender.sendMessage("§c未知属性：§f" + args[3]);
+            sender.sendMessage("§7可用：§f" + String.join("、", RealmScript.attrIds()));
+            return true;
+        }
+        if (!RealmScript.setAttr(target, attrId, value)) {
+            sender.sendMessage("§c设置失败：§f" + target.getName()
+                    + "§c 还没有开辟境界（需先用道具开辟）。");
+            return true;
+        }
+        String attrName = RealmScript.attrNameOf(attrId);
+        sender.sendMessage("§a已把 §e" + target.getName() + " §a的属性 §f"
+                + (attrName == null ? attrId : attrName) + "§a 设为 §f" + value);
+        target.sendMessage("§d[境界] 管理员把你的属性 §f"
+                + (attrName == null ? attrId : attrName) + "§d 设为 §f" + value + "§d。");
+        return true;
+    }
+
+    /** 去掉 double 的多余小数尾巴（10.0 → 10，10.5 → 10.5）。 */
+    private static String trim(double v) {
+        if (v == Math.rint(v) && !Double.isInfinite(v)) {
+            return String.valueOf((long) v);
+        }
+        return BigDecimal.valueOf(v).stripTrailingZeros().toPlainString();
+    }
+
+    /** 子命令级权限判定：控制台永远通过，玩家需要对应节点或 OP。 */
+    private boolean checkSubPerm(CommandSender sender, String sub) {
+        String need = subPerm(sub);
+        if (need == null) return true;
         if (!(sender instanceof Player player)) return true;   // 控制台
-        if (Perms.has(player, Perms.NODE_IMPORT)) return true;
+        if (Perms.has(player, need)) return true;
         try {
             if (player.isOp()) return true;
         } catch (Throwable ignored) {
             // 忽略
         }
-        sender.sendMessage("§c需要权限 §ftangrantech.command.import §c（或 OP）才能执行数据导入。");
+        sender.sendMessage("§c需要权限 §f" + need + " §c（或 OP）才能执行 /tr " + sub + "。");
         return false;
     }
 
-    private void usage(CommandSender sender, String label) {
-        sender.sendMessage("§6§l糖然科技 §7数据管理");
-        sender.sendMessage("§f/" + label + " import §7— 从 RSC 导入玩家数据（默认只预览）");
-        sender.sendMessage("§8  --apply §7真正写入  §8--source <目录> §7指定源目录");
-        sender.sendMessage("§8  --only <命名空间,...> §7只导指定命名空间  §8--overwrite §7覆盖已有同名文档");
+    /** 安静版权限判定（补全 / help 列表用，不发消息）。 */
+    private boolean canUse(CommandSender sender, String sub) {
+        String need = subPerm(sub);
+        if (need == null) return true;
+        if (!(sender instanceof Player player)) return true;
+        if (Perms.has(player, need)) return true;
+        try {
+            return player.isOp();
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    // ==================================================================
+    // help
+    // ==================================================================
+
+    private void help(CommandSender sender, String label) {
+        sender.sendMessage("§6§l糖然科技 §7指令");
+        sender.sendMessage("§f/" + label + " help §7— 这份帮助");
+        sender.sendMessage("§f/" + label + " bind §7— 消耗手持的问天玉碟，解锁 sell / account");
+        sender.sendMessage("§f/" + label + " account §7— 查看自己的道源 / 功德余额");
+        sender.sendMessage("§f/" + label + " sell [all|sfid] §7— 出售背包里的可兑换材料");
+        sender.sendMessage("§8  只收与兑换表原始物品完全一致的（附魔 / 改名 / lore 改动都不收）");
+        sender.sendMessage("§8  按 Tab 可列出 all 与全部可出售 sfid");
+        sender.sendMessage("§f/" + label + " buy §7— 打开浮生当铺主界面");
+        sender.sendMessage("§f/" + label + " buy <id|中文名> [数量] §7— 直接购买（按 Tab 列 id）");
+        if (canUse(sender, "give")) {
+            sender.sendMessage("§f/" + label + " give <玩家> huobi <daoyuan|gongde> <数量>");
+            sender.sendMessage("§f/" + label + " give <玩家> danyao <丹药id|中文名> <品阶> [数量]");
+            sender.sendMessage("§8  品阶：" + String.join(" / ", PillsScript.qualities())
+                    + "（默认无暇）");
+        }
+        if (canUse(sender, "set")) {
+            sender.sendMessage("§f/" + label + " set <玩家> yihuo|danfang <id|all>");
+            sender.sendMessage("§f/" + label + " set <玩家> stage <第几步>");
+            sender.sendMessage("§f/" + label + " set <玩家> jingjie <dandao|xiulian> <等级>");
+            sender.sendMessage("§f/" + label + " set <玩家> attr <属性|Tr_dy01~09> <数值>");
+        }
+        if (canUse(sender, "import")) {
+            sender.sendMessage("§f/" + label + " import §7— 从 RSC 导入玩家数据（默认只预览）");
+            sender.sendMessage("§8  --apply §7真正写入  §8--source <目录> §7指定源目录");
+            sender.sendMessage("§8  --only <命名空间,...> §7只导指定命名空间  §8--overwrite §7覆盖已有同名文档");
+        }
+        if (canUse(sender, "reload")) {
+            sender.sendMessage("§f/" + label + " reload §7— 重载糖然科技运行期缓存（Yaml / 皮肤 / 外观索引）");
+        }
         sender.sendMessage("§7存储后端：§f" + (Store.available()
                 ? "SQLite（" + Store.databaseFile().getName() + "）"
                 : "文件（SQLite 不可用，已降级）"));
         Map<String, Integer> ns = Store.namespaces();
-        if (ns.isEmpty()) {
-            sender.sendMessage("§7库内暂无玩家数据。");
-        } else {
-            sender.sendMessage("§7库内数据：" + describeNamespaces(ns));
-        }
+        sender.sendMessage("§7库内数据：" + (ns.isEmpty() ? "§8空" : describeNamespaces(ns)));
         sender.sendMessage("§7权限层：§f" + Perms.status());
+        sender.sendMessage("§8提示：物品 / 配方 / Java 代码的改动无法热生效，需重启服务器。");
     }
+
+    // ==================================================================
+    // reload —— 只清运行期缓存，并如实报告哪些改动不会生效
+    // ==================================================================
+
+    private boolean doReload(CommandSender sender, String label) {
+        long t = System.currentTimeMillis();
+        sender.sendMessage("§6[重载] §7开始……");
+        int ok = 0, fail = 0;
+
+        try {
+            Yaml.clearCache();
+            ok++;
+        } catch (Throwable e) {
+            fail++;
+            TT.log("[重载] 清空 Yaml 缓存失败: " + e);
+        }
+        try {
+            Read.clearSkinCache();
+            ok++;
+        } catch (Throwable e) {
+            fail++;
+            TT.log("[重载] 清空皮肤贴图缓存失败: " + e);
+        }
+        try {
+            MissingItems.reset();
+            ok++;
+        } catch (Throwable e) {
+            fail++;
+            TT.log("[重载] 重置缺项记录失败: " + e);
+        }
+        try {
+            Stacks.buildAppearanceIndex();
+            ok++;
+        } catch (Throwable e) {
+            fail++;
+            TT.log("[重载] 重建外观索引失败: " + e);
+        }
+
+        long ms = System.currentTimeMillis() - t;
+        sender.sendMessage("§6[重载] §a缓存已清空 §7（" + ok + " 项成功"
+                + (fail > 0 ? "，§c" + fail + " 项失败（见日志）§7" : "") + "，耗时 " + ms + "ms）");
+
+        // 如实报告 jar 状态：让服主一眼看出自己是不是在测旧版本
+        File jar = jarFile();
+        if (jar != null && jar.isFile()) {
+            SimpleDateFormat fmt = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss");
+            sender.sendMessage("§6[重载] §7当前 jar：§f" + jar.getName()
+                    + " §7构建于 §f" + fmt.format(new Date(jar.lastModified())));
+            try {
+                RuntimeMXBean mx = ManagementFactory.getRuntimeMXBean();
+                if (jar.lastModified() > mx.getStartTime()) {
+                    sender.sendMessage("§e[重载] jar 在上次启动之后被替换过——"
+                            + "§f磁盘上是新版本，但 §cJVM 里跑的还是旧类§f，需重启才生效。");
+                }
+            } catch (Throwable ignored) {
+                // 忽略
+            }
+        }
+
+        sender.sendMessage("§e[重载] 以下改动 §c不会§e 因为本次重载而生效：");
+        sender.sendMessage("§8  · §7物品 / 机器 / 配方定义（jar 内 content/*.yml，Slimefun 注册不可撤销）");
+        sender.sendMessage("§8  · §7Java 代码（JVM 无法卸载已加载的类）");
+        sender.sendMessage("§7要真正应用改动：重启服务器。");
+        return true;
+    }
+
+    /** 找到正在运行的 jar 文件（拿不到就返回 null，不影响功能）。 */
+    private static File jarFile() {
+        try {
+            if (TT.plugin() == null) return null;
+            var src = TT.plugin().getClass().getProtectionDomain().getCodeSource();
+            if (src == null || src.getLocation() == null) return null;
+            return new File(src.getLocation().toURI());
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    // ==================================================================
+    // import —— 原样保留
+    // ==================================================================
 
     private boolean importData(CommandSender sender, String label, String[] args) {
         boolean apply = false;
@@ -139,7 +945,7 @@ public final class TrCommand implements CommandExecutor, TabCompleter {
                 }
                 default -> {
                     sender.sendMessage("§c未知参数：" + a);
-                    usage(sender, label);
+                    help(sender, label);
                     return true;
                 }
             }
@@ -256,11 +1062,35 @@ public final class TrCommand implements CommandExecutor, TabCompleter {
         return null;
     }
 
+    // ==================================================================
+    // tab 补全：只补你有权用的
+    // ==================================================================
+
     @Override
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
         List<String> out = new ArrayList<>();
         if (args.length == 1) {
-            if ("import".startsWith(args[0].toLowerCase(Locale.ROOT))) out.add("import");
+            String cur = args[0].toLowerCase(Locale.ROOT);
+            for (String sub : SUBS) {
+                if (sub.startsWith(cur) && canUse(sender, sub)) out.add(sub);
+            }
+            return out;
+        }
+        if (!canUse(sender, args[0])) return out;
+
+        if (args.length >= 2 && "sell".equalsIgnoreCase(args[0])) {
+            // 第一项固定是 all，接着是排好序的全部可出售 sfid
+            String cur = args[args.length - 1].toUpperCase(Locale.ROOT);
+            String curRaw = args[args.length - 1];
+            if ("all".startsWith(curRaw.toLowerCase(Locale.ROOT))) out.add("all");
+            for (String id : HeavenCurrencyScript.sellableIds()) {
+                if (id.startsWith(cur) && !out.contains(id)) out.add(id);
+            }
+            return out;
+        }
+        if (args.length == 2 && "buy".equalsIgnoreCase(args[0])) {
+            // 商品 id 补全（上限 50 条，避免上千个商品把客户端补全卡住）
+            out.addAll(LifeshopCatalog.searchIds(args[1], 50));
             return out;
         }
         if (args.length >= 2 && "import".equalsIgnoreCase(args[0])) {
@@ -268,7 +1098,89 @@ public final class TrCommand implements CommandExecutor, TabCompleter {
             for (String opt : new String[]{"--apply", "--overwrite", "--source", "--only"}) {
                 if (opt.startsWith(cur) && !java.util.Arrays.asList(args).contains(opt)) out.add(opt);
             }
+            return out;
+        }
+
+        // ---- give / set 的补全 ----
+        boolean isGive = "give".equalsIgnoreCase(args[0]);
+        boolean isSet = "set".equalsIgnoreCase(args[0]);
+        if (!isGive && !isSet) return out;
+
+        String cur = args[args.length - 1].toLowerCase(Locale.ROOT);
+
+        // 第 2 位：在线玩家名
+        if (args.length == 2) {
+            for (Player p : Bukkit.getOnlinePlayers()) {
+                if (p.getName().toLowerCase(Locale.ROOT).startsWith(cur)) out.add(p.getName());
+            }
+            return out;
+        }
+
+        // 第 3 位：分类
+        if (args.length == 3) {
+            String[] kinds = isGive
+                    ? new String[]{"huobi", "danyao"}
+                    : new String[]{"yihuo", "danfang", "stage", "jingjie", "attr"};
+            for (String k : kinds) {
+                if (k.startsWith(cur)) out.add(k);
+            }
+            return out;
+        }
+
+        String kind = args[2].toLowerCase(Locale.ROOT);
+
+        // 第 4 位：具体目标
+        if (args.length == 4) {
+            if (isGive && "huobi".equals(kind)) {
+                for (String c : new String[]{"daoyuan", "gongde"}) {
+                    if (c.startsWith(cur)) out.add(c);
+                }
+            } else if (isGive && "danyao".equals(kind)) {
+                addPrefixed(out, PillsScript.pillIds(), cur);
+            } else if (isSet && "yihuo".equals(kind)) {
+                if ("all".startsWith(cur)) out.add("all");
+                addPrefixed(out, List.of(YANHUO_IDS), cur);
+            } else if (isSet && "danfang".equals(kind)) {
+                if ("all".startsWith(cur)) out.add("all");
+                addPrefixed(out, PillsScript.pillIds(), cur);
+            } else if (isSet && "stage".equals(kind)) {
+                for (int i = 0; i <= AscensionPathScript.stageCount(); i++) {
+                    String s = String.valueOf(i);
+                    if (s.startsWith(cur)) out.add(s);
+                }
+            } else if (isSet && "jingjie".equals(kind)) {
+                for (String c : new String[]{"dandao", "xiulian"}) {
+                    if (c.startsWith(cur)) out.add(c);
+                }
+            } else if (isSet && "attr".equals(kind)) {
+                addPrefixed(out, RealmScript.attrIds(), cur);
+            }
+            return out;
+        }
+
+        // 第 5 位：品阶（give danyao）/ 等级（set jingjie）
+        if (args.length == 5) {
+            if (isGive && "danyao".equals(kind)) {
+                addPrefixed(out, PillsScript.qualities(), cur);
+            } else if (isSet && "jingjie".equals(kind)) {
+                int max = "dandao".equals(args[3].toLowerCase(Locale.ROOT))
+                        ? PillsScript.maxDanRank() : RealmScript.maxRealmLevel();
+                for (int i = 0; i <= max; i++) {
+                    String s = String.valueOf(i);
+                    if (s.startsWith(cur)) out.add(s);
+                }
+            }
+            // set attr 的数值是任意整数，不补全
+            return out;
         }
         return out;
     }
+
+    /** 把 {@code candidates} 里以 {@code prefix} 开头的项加进补全（忽略大小写）。 */
+    private static void addPrefixed(List<String> out, List<String> candidates, String prefix) {
+        for (String c : candidates) {
+            if (c.toLowerCase(Locale.ROOT).startsWith(prefix) && !out.contains(c)) out.add(c);
+        }
+    }
 }
+

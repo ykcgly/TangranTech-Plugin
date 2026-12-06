@@ -1,0 +1,238 @@
+package com.tangran.tangrantech.machines.geo;
+
+import com.tangran.tangrantech.TT;
+import java.io.File;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.List;
+import org.bukkit.Bukkit;
+import org.bukkit.Location;
+import org.bukkit.World;
+
+/**
+ * 地形探测器索引（全世界范围，SQLite 持久化）。
+ *
+ * <h2>为什么不用扫描</h2>
+ * <p>开凿者要列出「玩家放过的全部地形探测器」。半径扫描的做法在 16 格内还行，
+ * 一旦放大到全世界就是每 tick 几十万格 —— 完全不可行。
+ * Slimefun 本体的 GPS 发射器也是走数据库的，这里同理。</p>
+ *
+ * <h2>表结构</h2>
+ * <pre>
+ * probes(owner, world, x, y, z, chunk_x, chunk_z, placed_at)
+ * PRIMARY KEY(owner, world, x, y, z)     ← 天然去重，重复放置自动覆盖
+ * INDEX idx_owner(owner)                 ← 按玩家查是唯一热点
+ * </pre>
+ *
+ * <p>{@code owner} 是玩家的 UUID 字符串。查询走 {@code WHERE owner = ?}，
+ * 一个玩家几百台探测器也是毫秒级。</p>
+ *
+ * <h2>什么时候写</h2>
+ * <ul>
+ *   <li>放置地形探测器 → {@code BlockPlaceEvent} 插入；</li>
+ *   <li>破坏 → {@code BlockBreakEvent} 删除；</li>
+ *   <li>右键探测（老方块，没进过索引）→ 补录一次 upsert。</li>
+ * </ul>
+ *
+ * <h2>并发</h2>
+ * <p>SQLite 单连接 + 方法级 {@code synchronized}。写入频率极低（只有放置/破坏/首次探测），
+ * 不会成为瓶颈；用单连接反而避免了 SQLite 的多写冲突。</p>
+ */
+public final class ProbeIndex {
+
+    /** 独立库文件（不动玩家数据那个 Store 库，互不影响）。 */
+    private static final String DB_NAME = "probe_index.db";
+
+    private static Connection conn;
+
+    private ProbeIndex() {}
+
+    /** 插件启用时调用。打不开库就降级为「索引不可用」（开凿者退回扫描模式）。 */
+    public static synchronized void init() {
+        try {
+            File file = new File(TT.plugin.getDataFolder(), DB_NAME);
+            File parent = file.getParentFile();
+            if (parent != null && !parent.exists()) parent.mkdirs();
+
+            conn = DriverManager.getConnection("jdbc:sqlite:" + file.getAbsolutePath());
+            try (Statement st = conn.createStatement()) {
+                st.execute("PRAGMA journal_mode=WAL");
+                st.execute("PRAGMA synchronous=NORMAL");
+                st.execute("CREATE TABLE IF NOT EXISTS probes ("
+                        + "owner TEXT NOT NULL,"
+                        + "world TEXT NOT NULL,"
+                        + "x INTEGER NOT NULL,"
+                        + "y INTEGER NOT NULL,"
+                        + "z INTEGER NOT NULL,"
+                        + "chunk_x INTEGER NOT NULL,"
+                        + "chunk_z INTEGER NOT NULL,"
+                        + "placed_at INTEGER NOT NULL,"
+                        + "PRIMARY KEY (owner, world, x, y, z))");
+                st.execute("CREATE INDEX IF NOT EXISTS idx_probes_owner ON probes(owner)");
+                st.execute("CREATE INDEX IF NOT EXISTS idx_probes_chunk ON probes(world, chunk_x, chunk_z)");
+            }
+            TT.plugin.getLogger().info("probe_index.db: 地形探测器索引已就绪");
+        } catch (Throwable t) {
+            conn = null;
+            TT.log("probe_index.db 打开失败，开凿者将退回范围扫描模式: " + t);
+        }
+    }
+
+    public static synchronized void shutdown() {
+        if (conn == null) return;
+        try {
+            conn.close();
+        } catch (SQLException ignored) {
+            // 关不掉也无所谓，进程退出会释放
+        }
+        conn = null;
+    }
+
+    public static synchronized boolean available() {
+        return conn != null;
+    }
+
+    // ==================================================================
+    // 写入
+    // ==================================================================
+
+    /** 记录（或覆盖）一台探测器的归属。 */
+    public static synchronized void record(String ownerUuid, Location loc) {
+        if (conn == null || ownerUuid == null || loc == null || loc.getWorld() == null) return;
+        String sql = "INSERT INTO probes(owner,world,x,y,z,chunk_x,chunk_z,placed_at) "
+                + "VALUES(?,?,?,?,?,?,?,?) "
+                + "ON CONFLICT(owner,world,x,y,z) DO UPDATE SET placed_at=excluded.placed_at";
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, ownerUuid);
+            ps.setString(2, loc.getWorld().getName());
+            ps.setInt(3, loc.getBlockX());
+            ps.setInt(4, loc.getBlockY());
+            ps.setInt(5, loc.getBlockZ());
+            ps.setInt(6, loc.getBlockX() >> 4);
+            ps.setInt(7, loc.getBlockZ() >> 4);
+            ps.setLong(8, System.currentTimeMillis());
+            ps.executeUpdate();
+        } catch (SQLException e) {
+            TT.log("probe_index 记录失败 " + loc + ": " + e.getMessage());
+        }
+    }
+
+    /** 删除某台探测器的全部归属记录（破坏时调用）。 */
+    public static synchronized void remove(Location loc) {
+        if (conn == null || loc == null || loc.getWorld() == null) return;
+        try (PreparedStatement ps = conn.prepareStatement(
+                "DELETE FROM probes WHERE world=? AND x=? AND y=? AND z=?")) {
+            ps.setString(1, loc.getWorld().getName());
+            ps.setInt(2, loc.getBlockX());
+            ps.setInt(3, loc.getBlockY());
+            ps.setInt(4, loc.getBlockZ());
+            ps.executeUpdate();
+        } catch (SQLException e) {
+            TT.log("probe_index 删除失败 " + loc + ": " + e.getMessage());
+        }
+    }
+
+    /** 清理某个世界上已经不存在的记录（世界被删/方块被其它方式移除）。 */
+    public static synchronized int purgeMissing() {
+        if (conn == null) return 0;
+        int removed = 0;
+        List<Location> all = new ArrayList<>();
+        try (PreparedStatement ps = conn.prepareStatement("SELECT world,x,y,z FROM probes");
+             ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) {
+                World w = Bukkit.getWorld(rs.getString(1));
+                if (w == null) {
+                    removed++;   // 世界都没了，直接算作要删
+                    continue;
+                }
+                all.add(new Location(w, rs.getInt(2), rs.getInt(3), rs.getInt(4)));
+            }
+        } catch (SQLException e) {
+            TT.log("probe_index 读取失败: " + e.getMessage());
+            return 0;
+        }
+        for (Location loc : all) {
+            try {
+                String id = me.mrCookieSlime.Slimefun.api.BlockStorage.checkID(loc.getBlock());
+                if (id == null) {
+                    remove(loc);
+                    removed++;
+                }
+            } catch (Throwable ignored) {
+                // 区块没加载，跳过
+            }
+        }
+        return removed;
+    }
+
+    // ==================================================================
+    // 查询
+    // ==================================================================
+
+    /** 某个玩家名下的全部探测器（世界已卸载的记录会被跳过）。 */
+    public static synchronized List<Location> listByOwner(String ownerUuid) {
+        List<Location> out = new ArrayList<>();
+        if (conn == null || ownerUuid == null) return out;
+        try (PreparedStatement ps = conn.prepareStatement(
+                "SELECT world,x,y,z FROM probes WHERE owner=? ORDER BY placed_at DESC")) {
+            ps.setString(1, ownerUuid);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    World w = Bukkit.getWorld(rs.getString(1));
+                    if (w == null) continue;
+                    out.add(new Location(w, rs.getInt(2), rs.getInt(3), rs.getInt(4)));
+                }
+            }
+        } catch (SQLException e) {
+            TT.log("probe_index 查询失败: " + e.getMessage());
+        }
+        return out;
+    }
+
+    /** 某个玩家名下的探测器数量（界面显示用，不拉坐标）。 */
+    public static synchronized int countByOwner(String ownerUuid) {
+        if (conn == null || ownerUuid == null) return 0;
+        try (PreparedStatement ps = conn.prepareStatement(
+                "SELECT COUNT(*) FROM probes WHERE owner=?")) {
+            ps.setString(1, ownerUuid);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? rs.getInt(1) : 0;
+            }
+        } catch (SQLException e) {
+            return 0;
+        }
+    }
+
+    /** 全局探测器总数（诊断用）。 */
+    public static synchronized int total() {
+        if (conn == null) return 0;
+        try (Statement st = conn.createStatement();
+             ResultSet rs = st.executeQuery("SELECT COUNT(*) FROM probes")) {
+            return rs.next() ? rs.getInt(1) : 0;
+        } catch (SQLException e) {
+            return 0;
+        }
+    }
+
+    /** 某个区块里是否已有该玩家的探测器（避免同区块重复标记）。 */
+    public static synchronized boolean hasInChunk(String ownerUuid, World world, int chunkX, int chunkZ) {
+        if (conn == null || ownerUuid == null || world == null) return false;
+        try (PreparedStatement ps = conn.prepareStatement(
+                "SELECT 1 FROM probes WHERE owner=? AND world=? AND chunk_x=? AND chunk_z=? LIMIT 1")) {
+            ps.setString(1, ownerUuid);
+            ps.setString(2, world.getName());
+            ps.setInt(3, chunkX);
+            ps.setInt(4, chunkZ);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next();
+            }
+        } catch (SQLException e) {
+            return false;
+        }
+    }
+}

@@ -48,6 +48,8 @@ public final class Perms {
     public static final String NODE_ARENA_BYPASS = "tangrantech.admin.arena";
     public static final String NODE_IMPORT = "tangrantech.command.import";
     public static final String NODE_STORAGE = "tangrantech.storage.unlocked";
+    /** /tr sell 与 /tr account 的使用资格（/tr bind 消耗一块问天玉碟后发放）。 */
+    public static final String NODE_TRADE = "tangrantech.trade.unlocked";
     public static final String NODE_YANHUO_PREFIX = "tangrantech.yanhuo.";
     public static final String NODE_DANFANG_PREFIX = "tangrantech.danfang.";
 

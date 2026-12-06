@@ -238,6 +238,106 @@ public final class AscensionPathScript implements NativeLifecycleScript {
     }
 
     // ------------------------------------------------------------------
+    // 对外入口（/tr set stage 用）
+    // ------------------------------------------------------------------
+
+    /** 升维之路一共几步。 */
+    public static int stageCount() {
+        return STAGES.length;
+    }
+
+    /** 第 {@code n} 步（1 起）对应的任务 id；越界返回 null。 */
+    public static String taskIdOfStage(int oneBased) {
+        int i = oneBased - 1;
+        return (i < 0 || i >= STAGES.length) ? null : STAGES[i].taskId();
+    }
+
+    /** 第 {@code n} 步（1 起）的任务显示名；越界返回 null。 */
+    public static String taskNameOfStage(int oneBased) {
+        int i = oneBased - 1;
+        return (i < 0 || i >= STAGES.length) ? null : STAGES[i].taskName();
+    }
+
+    /** 玩家当前走到第几步（0 起，等于已完成的步数）。 */
+    public static int stageOf(String playerName) {
+        return getStage(playerName);
+    }
+
+    /** 「终焉之刻」是第几步（1 起）——回退到它之前要连 BOSS 挑战资格一起收回。 */
+    private static final int BOSS_STAGE = 8;
+
+    /** 一次升维阶段调整的结果。 */
+    public record StageGrant(int stage, int completedTasks, int revokedTasks, boolean bossReadyCleared) {}
+
+    /**
+     * 把玩家强行设置到第 {@code targetStage} 步（0 起；= 已走完的步数）。
+     *
+     * <p><b>阶段号与任务完成标记始终同步</b>，两个方向都管：</p>
+     * <ul>
+     *   <li><b>前进</b>（target &gt; cur）：按顺序补完 {@code STAGES[cur..target-1]} 的任务，
+     *       每个都走 {@link QuestsScript#completeTaskById} → 奖励照常发放；</li>
+     *   <li><b>回退</b>（target &lt; cur）：把 {@code STAGES[target..]} 的任务完成标记
+     *       <b>撤销掉</b>，否则会出现「升维只走了 3 步、任务列表却显示 7 个已完成」的错位；
+     *       已发出的奖励不回收。</li>
+     * </ul>
+     *
+     * <p>回退到「终焉之刻」之前时，连带把 {@code bossReady} 清掉 —— 那个标志的含义是
+     * 「任务八材料已交、可以打 BOSS」，进度退回它之前就不该再保留。</p>
+     *
+     * @return 调整结果；{@code player} 为 null 时返回 null
+     */
+    public static StageGrant grantStage(Player player, int targetStage) {
+        if (player == null) return null;
+        String playerName = player.getName();
+        int cur = getStage(playerName);
+        int target = Math.max(0, Math.min(targetStage, STAGES.length));
+
+        int done = 0;
+        int revoked = 0;
+
+        if (target > cur) {
+            for (int i = cur; i < target; i++) {
+                try {
+                    if (QuestsScript.completeTaskById(player, STAGES[i].taskId())) done++;
+                } catch (Throwable t) {
+                    TT.log("[升维之路] 补完任务失败 " + STAGES[i].taskId() + ": " + t);
+                }
+            }
+        } else if (target < cur) {
+            // 回退：把所有「走到 target 之后才该完成」的任务标记撤掉
+            for (int i = target; i < STAGES.length; i++) {
+                try {
+                    if (QuestsScript.resetTask(playerName, STAGES[i].taskId())) revoked++;
+                } catch (Throwable t) {
+                    TT.log("[升维之路] 撤销任务失败 " + STAGES[i].taskId() + ": " + t);
+                }
+            }
+        }
+
+        boolean bossCleared = false;
+        if (target < BOSS_STAGE) {
+            bossCleared = clearBossReady(playerName);
+        }
+
+        setStage(playerName, target);
+        return new StageGrant(target, done, revoked, bossCleared);
+    }
+
+    /** 收回 BOSS 挑战资格；本来就没有则返回 false。 */
+    private static boolean clearBossReady(String playerName) {
+        try {
+            Map<String, Object> data = loadTaskData(playerName);
+            if (!Boolean.TRUE.equals(data.get("bossReady"))) return false;
+            data.put("bossReady", false);
+            saveTaskData(playerName, data);
+            return true;
+        } catch (Throwable t) {
+            TT.log("[升维之路] 清除 bossReady 失败 " + playerName + ": " + t);
+            return false;
+        }
+    }
+
+    // ------------------------------------------------------------------
     // 界面搭建
     // ------------------------------------------------------------------
 

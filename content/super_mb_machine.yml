@@ -1,0 +1,202 @@
+# ==================================================================
+#  大型合成结构（super_mb_machine.yml）
+#
+#  ── role ──────────────────────────────────────────────────────────
+#  role: core       核心 —— 主体，判定自身形状、汇总材料、产出
+#  role: satellite  卫星 —— 独立的多方块结构，本身也是可放置的机器
+#
+#  ── 开凿者三件套 ─────────────────────────────────────────────────
+#  开凿者由三台独立结构拼成，各自有自己的 core 方块：
+#
+#     TR_KZZSJ（收集）        TR_KZZYL（应力）         TR_KZZ（主体）
+#     core = 雕纹书架      core = 钟            core = 发射器
+#     x769-771            x772-774            x775-780
+#
+#  三者的相对位置由主体 TR_KZZ 的 satellite_slots 声明：
+#     stress    → 钟在主体核心西边 4 格        offset [-4, 0, 0]
+#     collector → 书架在主体核心西 9 格、下 3 格  offset [-9, -3, 0]
+#
+#  ── 糖力（sN = sugar Newton）────────────────────────────────────
+#  右键应力的**拉杆**积累糖力，满 40 sN 采一次，产物进收集的**雕纹书架**。
+# ==================================================================
+
+# ==================================================================
+#  开凿者主体（core = 发射器）
+#  6 宽 × 6 高 × 3 深
+# ==================================================================
+TR_KZZ:
+  role: core
+  mode: script
+  script: 传送门/开凿者
+  item_group: Tr_csmjq
+  item:
+    material_type: mc
+    material: dispenser
+    name: '{#4d4d5c}&l开{#585c62}&l凿{#626a67}&l者&r'
+    lore:
+      - '&7大型复合开采结构的主体'
+      - '&8右键这里选择探测器与资源'
+      - '&8右键应力装置的拉杆积蓄&e糖力'
+      - '&8产物落入收集装置的雕纹书架'
+  recipe_type: NULL
+
+  structure:
+  - - __ __ __ __ __ __
+    - __ __ a1 a1 a1 a1
+    - __ __ __ __ __ __
+  - - __ __ __ __ __ __
+    - __ __ a2 a3 __ a1
+    - __ __ __ __ __ __
+  - - __ __ __ __ __ __
+    - __ a4 a1 a5 __ a1
+    - __ __ __ __ __ __
+  - - __ __ __ __ __ __
+    - a4 a6 a6 a7 __ a7
+    - __ __ __ __ __ __
+  - - __ __ __ __ __ __
+    - a4 a7 a7 a3 __ a8
+    - __ __ __ __ __ __
+  - - __ __ a9 a9 __ __
+    - __ a4 a4 __ __ __
+    - __ __ a9 a9 __ __
+
+  mapping:
+    a1:
+      material_type: mc
+      material: deepslate_tile_wall
+    a2:
+      material_type: mc
+      material: calcite
+    a3:
+      material_type: mc
+      material: deepslate_tile_slab
+    a4:
+      material_type: mc
+      material: iron_block
+    a5:
+      material_type: slimefun
+      material: TR_KZZ      # ← 核心方块就是这台机器本身
+      core: true            # ← 判定原点：layer 2 / 行 1 / 列 3
+    a6:
+      material_type: mc
+      material: iron_bars
+    a7:
+      material_type: mc
+      material: deepslate_tiles
+    a8:
+      material_type: mc
+      material: pointed_dripstone
+    a9:
+      material_type: mc
+      material: polished_blackstone_button
+
+  # 两台卫星的固定相对位置（基准朝向 NORTH，随核心朝向旋转）
+  satellite_slots:
+    stress:
+      id: TR_KZZYL
+      offset: [-4, 0, 0]     # 钟在主体核心西 4 格
+      formed: true
+    collector:
+      id: TR_KZZSJ
+      offset: [-9, -3, 0]    # 雕纹书架在西 9 格、下 3 格
+      formed: true
+
+  capacity: 0
+  energyPerCraft: 0
+  speed: 1
+  radius: 24
+  output: [16]
+
+# ==================================================================
+#  应力装置（卫星，core = 钟）
+#  3 宽 × 4 高 × 3 深；右键拉杆 sa1 提供糖力
+# ==================================================================
+TR_KZZYL:
+  role: satellite
+  type: stress
+  item_group: Tr_csmjq
+  item:
+    material_type: mc
+    material: bell
+    name: '{#e8b960}&l应{#d9a441}&l力{#c9902a}&l装{#b97d15}&l置&r'
+    lore:
+      - '&7糖力的来源'
+      - '&8右键拉杆，每次 +1 sN'
+      - '&8钟上显示当前进度条'
+  recipe_type: NULL
+  input: []
+  output: []
+
+  structure:
+  - - __ __ __
+    - __ a1 a2
+    - __ __ __
+  - - a3 a3 a3
+    - a4 a4 a4
+    - a3 a3 a3
+  - - __ __ __
+    - a5 __ a5
+    - __ __ __
+  - - __ __ __
+    - a5 a3 a5
+    - __ __ __
+
+  mapping:
+    a1:
+      material_type: mc
+      material: lever
+    a2:
+      material_type: slimefun
+      material: TR_KZZYL       # ← 核心方块就是这台应力装置本身
+      core: true            # ← 判定原点：layer 0 / 行 1 / 列 2
+    a3:
+      material_type: mc
+      material: deepslate_tile_slab
+    a4:
+      material_type: mc
+      material: deepslate_tiles
+    a5:
+      material_type: mc
+      material: deepslate_tile_stairs
+
+# ==================================================================
+#  收集装置（卫星，core = 雕纹书架）
+#  3 宽 × 3 高 × 3 深；产物直接进雕纹书架
+# ==================================================================
+TR_KZZSJ:
+  role: satellite
+  type: collector
+  item_group: Tr_csmjq
+  item:
+    material_type: mc
+    material: chiseled_bookshelf
+    name: '{#7dd3fc}&l收{#5bc0eb}&l集{#3aa8d8}&l装{#1f8fc4}&l置&r'
+    lore:
+      - '&7开采出的产物落在这里'
+      - '&8雕纹书架会直接塞入物品'
+  recipe_type: NULL
+  input: []
+  output: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53]
+
+  structure:
+  - - __ __ __
+    - __ __ a1
+    - __ __ __
+  - - __ __ __
+    - __ __ a1
+    - __ __ __
+  - - __ __ __
+    - a2 a3 a3
+    - __ __ __
+
+  mapping:
+    a1:
+      material_type: mc
+      material: deepslate_tile_wall
+    a2:
+      material_type: slimefun
+      material: TR_KZZSJ       # ← 核心方块就是这台收集装置本身
+      core: true            # ← 判定原点：layer 2 / 行 1 / 列 0
+    a3:
+      material_type: mc
+      material: hopper

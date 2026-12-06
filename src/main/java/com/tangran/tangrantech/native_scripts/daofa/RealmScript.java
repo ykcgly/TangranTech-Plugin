@@ -241,6 +241,107 @@ public final class RealmScript implements NativeLifecycleScript {
         }
     }
 
+    // ------------------------------------------------------------------
+    // 对外入口（/tr set jingjie xiulian、/tr set attr 用）
+    // ------------------------------------------------------------------
+
+    /** 修炼境界名表（0=糖丸 … 5=糖帝），下标即 realm 值。 */
+    public static String realmNameOf(int level) {
+        int i = Math.max(0, Math.min(level, REALM_NAMES.length - 1));
+        return REALM_NAMES[i];
+    }
+
+    /** 修炼境界的阶数上限（=REALM_NAMES.length-1，即糖帝）。 */
+    public static int maxRealmLevel() {
+        return REALM_NAMES.length - 1;
+    }
+
+    /** 全部修炼境界名，按阶数顺序（补全用）。 */
+    public static java.util.List<String> realmNames() {
+        return java.util.Arrays.asList(REALM_NAMES);
+    }
+
+    /**
+     * 把修炼境界直接设为第 {@code level} 阶（0=糖丸 … 5=糖帝）。
+     *
+     * <p>只改 {@code realm} 字段，不动糖之力与属性进度 —— 这是管理员的「设定等级」，
+     * 不是玩家突破流程。境界未开辟时返回 false。</p>
+     */
+    public static boolean setRealmLevel(Player player, int level) {
+        int lv = Math.max(0, Math.min(level, REALM_NAMES.length - 1));
+        return editRealm(player, data -> data.put("realm", lv));
+    }
+
+    /** 全部属性 id（Tr_dy01..Tr_dy09）。 */
+    public static java.util.List<String> attrIds() {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        for (Attr a : ATTRS) out.add(a.pill());
+        return out;
+    }
+
+    /** 属性 id → 中文名；未知返回 null。 */
+    public static String attrNameOf(String id) {
+        if (id == null) return null;
+        for (Attr a : ATTRS) {
+            if (a.pill().equalsIgnoreCase(id)) return a.name();
+        }
+        return null;
+    }
+
+    /** 中文名 / id → 属性 id；解析不到返回 null。 */
+    public static String resolveAttrId(String key) {
+        if (key == null || key.isBlank()) return null;
+        String k = key.trim();
+        for (Attr a : ATTRS) {
+            if (a.pill().equalsIgnoreCase(k)) return a.pill();
+        }
+        for (Attr a : ATTRS) {
+            if (a.name().equals(k)) return a.pill();
+        }
+        // 包含匹配只在唯一命中时采纳，避免「糖」一次命中好几个
+        String hit = null;
+        for (Attr a : ATTRS) {
+            if (!a.name().contains(k)) continue;
+            if (hit != null) return null;
+            hit = a.pill();
+        }
+        return hit;
+    }
+
+    /**
+     * 设置某个属性的数值（糖之力进度点）。
+     *
+     * <p>走 {@link #editRealm}（load → edit → save 单点入口），境界未开辟返回 false。
+     * {@code attrs} 段缺失时补一个空表再写，不会因为 Map 不可变而抛异常。</p>
+     */
+    public static boolean setAttr(Player player, String attrId, int value) {
+        String id = resolveAttrId(attrId);
+        if (id == null) return false;
+        int v = Math.max(0, value);
+        return editRealm(player, data -> {
+            Object raw = data.get("attrs");
+            Map<String, Object> attrs;
+            if (raw instanceof Map<?, ?> m) {
+                @SuppressWarnings("unchecked")
+                Map<String, Object> cast = (Map<String, Object>) m;
+                attrs = cast;
+            } else {
+                attrs = new LinkedHashMap<>();
+                data.put("attrs", attrs);
+            }
+            attrs.put(id, v);
+        });
+    }
+
+    /** 读某个属性的当前数值；读不到返回 -1。 */
+    public static int attrValue(Player player, String attrId) {
+        String id = resolveAttrId(attrId);
+        if (id == null) return -1;
+        Map<String, Object> data = load(player);
+        if (data == null) return -1;
+        return Json.i(Json.obj(data, "attrs"), id, 0);
+    }
+
     /** 全新存档（开辟境界）。 */
     private static Map<String, Object> newData() {
         Map<String, Object> attrs = new LinkedHashMap<>();

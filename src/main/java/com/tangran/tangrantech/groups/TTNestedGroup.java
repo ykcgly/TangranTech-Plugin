@@ -8,6 +8,9 @@ import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import io.github.thebusybiscuit.slimefun4.implementation.guide.SurvivalSlimefunGuide;
 import io.github.thebusybiscuit.slimefun4.utils.ChestMenuUtils;
 import com.tangran.tangrantech.TT;
+import com.tangran.tangrantech.native_scripts.daofa.AscensionPathScript;
+import com.tangran.tangrantech.native_scripts.daofa.QuestsScript;
+import com.tangran.tangrantech.util.Stacks;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -53,6 +56,104 @@ public class TTNestedGroup extends NestedItemGroup {
     /** 上一页 / 下一页的固定槽位（RSC 照抄）。 */
     private static final int PREV_SLOT = 46;
     private static final int NEXT_SLOT = 52;
+
+    // ------------------------------------------------------------------
+    // 末章门票：只有糖然科技根组的「第三页」需要走完升维之路第 9 步
+    // ------------------------------------------------------------------
+
+    /** 受限制的组 key（groups.yml 里 {@code TangranTech} 注册成的小写 key）。 */
+    private static final String GATED_GROUP_KEY = "tangrantech";
+    /** 升维之路一共要走到第几步才放行末章。 */
+    private static final int FINAL_CHAPTER_STAGE = 9;
+    /** 末章所在页码（内容区 36 格/页，第 3 页 = 第 73~108 个条目）。 */
+    private static final int FINAL_CHAPTER_PAGE = 3;
+    /** 末章第 9 步对应的任务 id（{@code STAGES[8].taskId()}）。 */
+    private static final String FINAL_CHAPTER_TASK = "sugar_heart";
+
+    /**
+     * 本组是否启用末章门票。
+     *
+     * <p>只认 {@code tangrantech} 这一个根组 —— 别的 nested 组（如果以后有）翻页不受
+     * 升维进度影响。</p>
+     */
+    private boolean gatesFinalChapter() {
+        try {
+            NamespacedKey key = getKey();
+            return key != null && GATED_GROUP_KEY.equalsIgnoreCase(key.getKey());
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /**
+     * 玩家是否已解锁末章（升维之路第 9 步走完）。
+     *
+     * <p>两个来源任一成立即可，避免「任务做完了但没点最后那一下『下一阶段』」的玩家
+     * 被卡在门外：</p>
+     * <ol>
+     *   <li>{@code ascensionStage >= 9}（已经点过推进，阶段号走到头）</li>
+     *   <li>{@code sugar_heart} 任务已完成（第 9 步的任务本身做完了）</li>
+     * </ol>
+     */
+    private static boolean unlockedFinalChapter(Player player) {
+        if (player == null) return false;
+        String name = player.getName();
+        try {
+            if (AscensionPathScript.stageOf(name) >= FINAL_CHAPTER_STAGE) return true;
+        } catch (Throwable ignored) {
+            // 读不到阶段就退回任务判定
+        }
+        try {
+            return QuestsScript.hasCompletedTask(name, FINAL_CHAPTER_TASK);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /** 被门禁拦下时的提示。 */
+    private static void warnLocked(Player player) {
+        player.sendMessage("§4§l末章尚未开启");
+        player.sendMessage("§7需要先走完 §f升维之路·其九（获取糖心）§7，才能翻阅第三页。");
+        try {
+            player.playSound(player.getLocation(), "entity.villager.no", 1.0f, 1.0f);
+        } catch (Throwable ignored) {
+            // 音效失败不影响拦截
+        }
+    }
+
+    /**
+     * 未解锁时的「下一页」替代按钮：鞘翅 + 解锁条件说明。
+     *
+     * <p>用自绘物品而不是标准箭头，是为了让玩家<b>在点之前</b>就知道第三页锁着、
+     * 以及怎么解锁 —— 而不是点一下弹个错误提示。</p>
+     */
+    private static ItemStack lockedNextButton() {
+        ItemStack item = new ItemStack(Material.ELYTRA);
+        ItemMeta meta = item.getItemMeta();
+        if (meta != null) {
+            meta.setDisplayName("§4§l末章 · 尚未开启");
+            meta.setLore(List.of(
+                    "§8第三页被封锁着",
+                    "",
+                    "§7解锁条件：",
+                    "§f  走完 §e升维之路·其九",
+                    "§f  任务：§e获取糖心",
+                    "",
+                    "§8完成后此处会变回正常的翻页箭头"));
+            item.setItemMeta(meta);
+        }
+        try {
+            Stacks.glow(item);
+        } catch (Throwable ignored) {
+            // 发光失败不影响可用性
+        }
+        return item;
+    }
+
+    /** 这一页是否属于需要门票的末章。 */
+    private boolean isGatedPage(int page) {
+        return gatesFinalChapter() && page >= FINAL_CHAPTER_PAGE;
+    }
 
     @FunctionalInterface
     public interface Click {
@@ -146,6 +247,11 @@ public class TTNestedGroup extends NestedItemGroup {
         } catch (Throwable ignored) {
             // 读不到历史就按第 1 页
         }
+        // 恢复到的页码也要过门禁：限制生效前到过第三页的玩家，重新打开时不能直接落进去
+        if (isGatedPage(page) && !unlockedFinalChapter(p)) {
+            page = FINAL_CHAPTER_PAGE - 1;
+            lastPage.put(p.getUniqueId(), page);
+        }
         openPage(p, profile, mode, page);
     }
 
@@ -222,9 +328,20 @@ public class TTNestedGroup extends NestedItemGroup {
                     if (pg > 1) openPage(pl, profile, mode, pg - 1);
                     return false;
                 });
-        menu.addItem(NEXT_SLOT, ChestMenuUtils.getNextButton(p, pg, pages),
+
+        // 末章门票：没走完升维之路第 9 步时，把「下一页」换成鞘翅锁按钮
+        boolean nextLocked = pg < pages && isGatedPage(pg + 1) && !unlockedFinalChapter(p);
+        menu.addItem(NEXT_SLOT,
+                nextLocked ? lockedNextButton() : ChestMenuUtils.getNextButton(p, pg, pages),
                 (pl, s, item, action) -> {
-                    if (pg < pages) openPage(pl, profile, mode, pg + 1);
+                    if (pg >= pages) return false;
+                    int target = pg + 1;
+                    // 点击时再判一次：开界面到点击之间玩家可能刚好完成了第 9 步
+                    if (isGatedPage(target) && !unlockedFinalChapter(pl)) {
+                        warnLocked(pl);
+                        return false;
+                    }
+                    openPage(pl, profile, mode, target);
                     return false;
                 });
 

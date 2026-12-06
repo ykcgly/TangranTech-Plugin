@@ -18,7 +18,7 @@ public final class Setup {
     private static final String[] ITEM_FILES = {
         "items.yml", "machines.yml", "mob_drops.yml", "mat_generators.yml", "generators.yml",
         "recipe_machines.yml", "mb_machines.yml", "template_machines.yml",
-        "super_multi_block_machines.yml"
+        "super_multi_block_machines.yml", "super_mb_machine.yml"
     };
 
     public static void loadAll() {
@@ -52,6 +52,9 @@ public final class Setup {
         TemplateMachinesLoader.load();
         MultiBlockMachinesLoader.load();
         SuperMultiBlockMachinesLoader.load();
+        SuperMbMachineLoader.load();
+        com.tangran.tangrantech.machines.geo.GeoResourcesLoader.load();
+        com.tangran.tangrantech.machines.geo.ProbeIndex.init();
 
         // 外观反查索引：所有物品注册完毕后构建一次，供运行期按材质分桶 O(1) 查询
         com.tangran.tangrantech.util.Stacks.buildAppearanceIndex();

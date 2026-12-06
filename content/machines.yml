@@ -250,3 +250,45 @@ Tr_bkmnq:
       material: Tr_cjsmhhw
   output: [11,15,20,24,29,33,38,42]
   script: 宝库模拟器
+
+# ------------------------------------------------------------------
+# 地形探测器 —— 探测所在区块的矿脉储量（储量由 geo_resources.yml 决定）
+# 需要通电（容量 5000 J，每秒耗 500 J）；右键显示该区块有哪些资源、各多少
+# ------------------------------------------------------------------
+Tr_dxtcq:
+  lateInit: false
+  item_group: Tr_csmjq
+  placeable: true
+  item:
+    glow: true
+    material_type: mc
+    material: calibrated_sculk_sensor
+    name: '{#0e839a}&l地{#1a95ad}&l形{#2ba0a6}&l探{#3dac9e}&l测{#4eb797}&l器&r'
+    lore:
+      - '&7标记所在区块的地脉'
+      - '&7通电后右键可探测矿脉储量'
+      - '&8仅探测本人放置的区块'
+      - '&8⇨ &e⚡ 5000 &7 J 可存储'
+      - '&8⇨ &e⚡ 500 &7 J/s 运行时消耗'
+  recipe_type: ENHANCED_CRAFTING_TABLE
+  energy:
+    capacity: 5000
+    type: CONSUMER
+  tick: true
+  recipe:
+    2:
+      material_type: mc
+      material: amethyst_shard
+    4:
+      material_type: mc
+      material: sculk_sensor
+    5:
+      material_type: slimefun
+      material: Tr_txsj
+    6:
+      material_type: mc
+      material: calibrated_sculk_sensor
+    8:
+      material_type: mc
+      material: redstone
+  script: 传送门/地形探测器

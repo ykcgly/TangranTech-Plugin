@@ -15,8 +15,81 @@ softdepend: [LuckPerms, LogiTech]
 
 commands:
   tr:
-    description: 糖然科技管理指令（RSC 玩家数据导入 / 存储维护）
+    description: 糖然科技管理指令（数据导入 / 重载 / 重启）
     usage: |
-      /tr import [--apply] [--source <目录>] [--only <命名空间,...>] [--overwrite]
-      默认只预览（dry-run），加 --apply 才真正写库
+      /tr help                          列出你有权使用的子命令
+      /tr bind                          消耗手持的问天玉碟，解锁 sell / account
+      /tr account                       查看自己的道源 / 功德余额（需先 bind）
+      /tr sell [all|sfid]               出售背包里的可兑换材料（需先 bind）
+      /tr buy                           打开浮生当铺主界面（需先 bind）
+      /tr buy <id|中文名> [数量]        直接购买指定商品（需先 bind）
+      /tr give <玩家> huobi <daoyuan|gongde> <数量>       给货币（管理员）
+      /tr give <玩家> danyao <丹药id|中文名> <品阶> [数量]  给丹药实物（管理员）
+      /tr set <玩家> yihuo <id|all>                       解锁异火权限（管理员）
+      /tr set <玩家> danfang <id|all>                     解锁丹方权限（管理员）
+      /tr set <玩家> stage <第几步>                       设置升维之路并补完任务（管理员）
+      /tr set <玩家> jingjie <dandao|xiulian> <等级>      设置丹道/修炼境界（管理员）
+      /tr set <玩家> attr <属性|Tr_dy01~09> <数值>        设置糖帝体系属性（管理员）
+      /tr import [--apply] ...          从 RSC 导入玩家数据（默认只预览）
+      /tr reload                        重载运行期缓存（物品 / Java 改动仍需重启）
     aliases: [tangrantech]
+    # 指令本体对所有人可见，具体子命令各自判权（import 要 command.import，reload 要 admin）。
+    # 这样以后加玩家子命令不用再动这里。
+    permission: tangrantech.command.base
+    permission-message: §c需要权限 §ftangrantech.command.base §c才能使用糖然科技指令。
+
+# ============================================================================
+# 权限节点声明
+#
+# 这里声明的是「让 /lp 补全能列出节点、让服主知道有哪些节点」，
+# 判定逻辑始终在 Java 侧（util/Perms.java），不依赖 YAML 的 children 继承。
+#
+# ⚠ 故意不写 children：
+#   Perms.compiler() / arenaBypass() 已经各自把 tangrantech.admin 当父权限兜底，
+#   在这里再写 children 会让「给 admin → 自动带出 import」成为隐式行为，
+#   以后想拆分「只给编译器」和「只给导数据」就拆不动了。
+#
+# default 语义：装了 LuckPerms 后，default 只决定「玩家完全没有该节点配置时」的兜底结果。
+#   default: op     → OP 默认通过，普通玩家默认不通过
+#   default: false  → 所有人默认不通过（只能由插件或服主显式发放）
+# ============================================================================
+permissions:
+  tangrantech.command.base:
+    description: 使用 /tr 指令本体（各子命令各自判权，默认人人可用）
+    default: true
+
+  tangrantech.admin:
+    description: 糖然科技管理总节点（/tr reload 与三个管理入口的父权限兜底）
+    default: op
+
+  tangrantech.admin.compiler:
+    description: 终刻合成台编译器（中章管理员物品）
+    default: op
+
+  tangrantech.admin.arena:
+    description: 挑战世界场地保护放行（管理员进场地不被拦）
+    default: op
+
+  tangrantech.command.import:
+    description: /tr import —— 从 RSC 版导入玩家数据
+    default: op
+
+  # 玩法资格：由插件在触发时自动发放，default 必须是 false，否则人人都有
+  tangrantech.storage.unlocked:
+    description: 储物空间准入（开辟石使用时由插件自动发放，可被回收）
+    default: false
+
+  tangrantech.trade.unlocked:
+    description: /tr sell 与 /tr account 的使用资格（/tr bind 消耗一块问天玉碟后发放）
+    default: false
+
+  # 动态节点前缀：实际 id 由物品决定（如 tangrantech.yanhuo.lanlian），
+  # 这里声明通配符只为让 /lp 补全能提示，LuckPerms 的 * 会匹配其下所有 id。
+  # 想一次给全部异火/丹方，直接发 tangrantech.yanhuo.* 即可。
+  'tangrantech.yanhuo.*':
+    description: 已掌握某种异火（插件按 id 动态发放）
+    default: false
+
+  'tangrantech.danfang.*':
+    description: 已学会某种丹方（插件按 id 动态发放）
+    default: false

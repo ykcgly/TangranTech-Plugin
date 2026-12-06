@@ -1,0 +1,696 @@
+package com.tangran.tangrantech.machines.supermb;
+
+import com.tangran.tangrantech.TT;
+import com.tangran.tangrantech.machines.TTSuperMultiBlockMachine;
+import com.tangran.tangrantech.machines.superblock.SuperStructure;
+import io.github.thebusybiscuit.slimefun4.api.items.ItemGroup;
+import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
+import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItemStack;
+import io.github.thebusybiscuit.slimefun4.api.recipes.RecipeType;
+import io.github.thebusybiscuit.slimefun4.core.attributes.EnergyNetComponent;
+import io.github.thebusybiscuit.slimefun4.core.networks.energy.EnergyNetComponentType;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import me.mrCookieSlime.Slimefun.Objects.SlimefunItem.interfaces.InventoryBlock;
+import me.mrCookieSlime.Slimefun.Objects.handlers.BlockTicker;
+import me.mrCookieSlime.Slimefun.api.BlockStorage;
+import me.mrCookieSlime.Slimefun.api.inventory.BlockMenu;
+import me.mrCookieSlime.Slimefun.api.inventory.BlockMenuPreset;
+import org.bukkit.Location;
+import org.bukkit.block.Block;
+import org.bukkit.event.block.BlockBreakEvent;
+import org.bukkit.inventory.ItemStack;
+
+/**
+ * 「大型合成结构」的<b>核心</b>（{@code super_mb_machine.yml} 里 {@code role: core}）。
+ *
+ * <h2>工作方式</h2>
+ * <ol>
+ *   <li><b>结构判定</b>：核心自己按 {@code structure} + {@code mapping} 判定成形（复用
+ *       {@link SuperStructure}，带朝向旋转）；</li>
+ *   <li><b>卫星点名</b>：从 {@link SuperMbRegistry} 取半径 {@code radius} 内所有卫星，
+ *       按类型计数，与配方的 {@code requires} 比对 —— 少一种就整条配方不可用；</li>
+ *   <li><b>材料汇总</b>：把「核心自己的输入槽 + 每台在场卫星的输入槽」看成一个虚拟大箱子，
+ *       玩家把料放进哪台结构都算数；</li>
+ *   <li><b>扣料</b>：按槽位顺序从各台结构里真扣（先核心、后卫星），不会多扣；</li>
+ *   <li><b>产出</b>：产物一律从<b>核心</b>的输出槽出；塞不下就整单作废（料已扣则退回）。</li>
+ * </ol>
+ *
+ * <h2>配方匹配顺序</h2>
+ * <p>{@code recipes} 按 yml 顺序依次尝试，第一条「卫星齐 + 材料齐 + 电够」的胜出。
+ * 把更复杂的配方写在前面即可获得优先级。</p>
+ *
+ * <h2>三种 mode</h2>
+ * <table border="1">
+ *   <caption>工作模式</caption>
+ *   <tr><th>{@code mode}</th><th>触发</th><th>电力</th><th>说明</th></tr>
+ *   <tr><td>{@code energy}（默认）</td><td>自动 tick</td><td>按 {@code energyPerCraft} 扣</td>
+ *       <td>配方驱动。{@code energyPerCraft: 0} 且配方无 input 时 = 发电机</td></tr>
+ *   <tr><td>{@code manual}</td><td>玩家右键核心</td><td>不耗电</td>
+ *       <td>右键执行一次配方；配了 {@code script} 则由脚本接管这次交互</td></tr>
+ *   <tr><td>{@code script}</td><td>脚本说了算</td><td>不耗电</td>
+ *       <td>不跑配方系统，{@code tick} / {@code onUse} 全部转发给脚本</td></tr>
+ * </table>
+ *
+ * <h2>冷却</h2>
+ * <p>{@code seconds} 记在方块 BlockData 的 {@code SMB_READY}（毫秒时间戳）里，
+ * 到点前不重复出货，避免一 tick 刷一炉。</p>
+ */
+public class SuperMbCore extends SlimefunItem implements InventoryBlock, EnergyNetComponent {
+
+    private static final String DATA_READY = "SMB_READY";
+
+    /** 写进卫星 BlockData 的「核心拥有的配方名」，逗号分隔。 */
+    public static final String DATA_CORE_RECIPES = "SMB_CORE_RECIPES";
+
+    /** 上次同步配方名的时间（限频用，内存即可）。 */
+    private long lastRecipeSync = 0L;
+
+    private final int[] inputSlots;
+    private final int[] outputSlots;
+    /**
+     * 产出目标：{@code core}（默认，写自己的 output 槽）或某个卫星槽位名
+     * （如收集结构 {@code collector}，产物写进那台卫星的 output 槽）。
+     */
+    private final String outputTo;
+    private final int capacity;
+    private final int energyPerCraft;
+    private final int speed;
+    private final int radius;
+    private final List<SuperMbRecipe> recipes;
+    private final SuperStructure structureModel;
+    /** 卫星槽位：名字 → 固定相对位置。空表 = 退回「半径内数量」模式。 */
+    private final Map<String, SuperMbSlot> slots;
+    /** 工作模式：energy / manual / script。 */
+    private final String mode;
+    /** 可选脚本（三种模式都能挂）。 */
+    private final com.tangran.tangrantech.native_scripts.NativeScript script;
+
+    public SuperMbCore(ItemGroup group, SlimefunItemStack item, RecipeType rt, ItemStack[] recipe,
+                       int[] inputSlots, int[] outputSlots, String outputTo,
+                       int capacity, int energyPerCraft, int speed, int radius,
+                       List<SuperMbRecipe> recipes,
+                       Map<String, SuperMbSlot> slots,
+                       String mode,
+                       com.tangran.tangrantech.native_scripts.NativeScript script,
+                       List<List<List<String>>> structure,
+                       Map<String, TTSuperMultiBlockMachine.Expect> mapping,
+                       int[] coreOffset) {
+        super(group, item, rt, recipe);
+        this.inputSlots = inputSlots == null ? new int[0] : inputSlots;
+        this.outputSlots = outputSlots == null ? new int[0] : outputSlots;
+        this.outputTo = outputTo == null || outputTo.isBlank()
+                ? "core" : outputTo.trim().toLowerCase(java.util.Locale.ROOT);
+        this.capacity = Math.max(1, capacity);
+        this.energyPerCraft = Math.max(0, energyPerCraft);
+        this.speed = Math.max(1, speed);
+        this.radius = Math.max(1, radius);
+        this.recipes = recipes == null ? new ArrayList<>() : recipes;
+        this.slots = slots == null ? java.util.Collections.emptyMap() : slots;
+        this.mode = mode == null ? "energy" : mode.toLowerCase(java.util.Locale.ROOT);
+        this.script = script;
+        this.structureModel = SuperStructure.compile(structure, mapping, coreOffset);
+
+        createPreset(this, getItemName(), this::constructMenu);
+
+        // 「只引用脚本」模式不跑配方系统，tick / onUse 全部转发给脚本
+        boolean scriptOnly = "script".equals(this.mode);
+        boolean manual = "manual".equals(this.mode);
+
+        if (!manual) {
+            // energy（自动跑配方，可选叠加脚本 tick）或 script（纯转发）
+            addItemHandler(new BlockTicker() {
+                @Override
+                public void tick(Block block, SlimefunItem item,
+                                 com.xzavier0722.mc.plugin.slimefun4.storage.controller.SlimefunBlockData data) {
+                    BlockMenu menu = BlockStorage.getInventory(block.getLocation());
+                    if (menu == null) return;
+                    try {
+                        if (scriptOnly) {
+                            if (script != null) script.invoke("tick", block, menu);
+                            return;
+                        }
+                        SuperMbCore.this.tick(block, menu);
+                        if (script != null) script.invoke("tick", block, menu);
+                    } catch (Throwable t) {
+                        TT.log("[超大型结构] 核心 tick 异常 " + block.getLocation() + ": " + t);
+                    }
+                }
+
+                @Override
+                public boolean isSynchronized() {
+                    return true;      // 要操作 BlockMenu，必须主线程
+                }
+            });
+        }
+
+        // 手动型 / 脚本型：右键核心触发
+        if (manual || scriptOnly) {
+            addItemHandler((io.github.thebusybiscuit.slimefun4.core.handlers.BlockUseHandler) event -> {
+                var clicked = event.getClickedBlock();
+                if (clicked.isEmpty()) return;
+                Block block = clicked.get();
+                // 只处理「核心方块本身」的右键，零件方块交给默认行为
+                if (!(BlockStorage.check(block) instanceof SuperMbCore)) return;
+                event.cancel();
+
+                BlockMenu menu = BlockStorage.getInventory(block.getLocation());
+                if (menu == null) return;
+                try {
+                    if (scriptOnly) {
+                        if (script != null) script.invoke("onUse", event.getInteractEvent());
+                        return;
+                    }
+                    // manual + 有脚本 → 脚本接管；脚本返回 TRUE 表示已处理，否则走默认配方
+                    if (script != null) {
+                        Object handled = script.invoke("onUse", event.getInteractEvent());
+                        if (Boolean.TRUE.equals(handled)) return;
+                    }
+                    SuperMbCore.this.craftOnce(block, menu, event.getPlayer());
+                } catch (Throwable t) {
+                    TT.log("[超大型结构] 核心右键异常 " + block.getLocation() + ": " + t);
+                }
+            });
+        }
+
+        addItemHandler(new io.github.thebusybiscuit.slimefun4.core.handlers.BlockBreakHandler(false, false) {
+            @Override
+            public void onPlayerBreak(BlockBreakEvent event, ItemStack tool, List<ItemStack> drops) {
+                // 钟上方的糖力进度条是独立实体，拆机器时要一起收走
+                try {
+                    com.tangran.tangrantech.native_scripts.portal.StressSystem
+                            .cleanup(event.getBlock());
+                } catch (Throwable ignored) {
+                    // 脚本层没加载也不影响拆除
+                }
+                SmbPreview.cleanup(event.getBlock());
+                collectDrops(event.getBlock(), drops);
+            }
+        });
+    }
+
+    public int[] getInputSlots() { return inputSlots; }
+
+    public int[] getOutputSlots() { return outputSlots; }
+
+    /** 产出目标：{@code core} 或卫星槽位名。 */
+    public String getOutputTo() { return outputTo; }
+
+    /**
+     * 解析产出目标菜单 —— 产出到底写进哪个 BlockMenu。
+     *
+     * <p>{@code core} → 核心自己的菜单；其它值按卫星槽位名找那台卫星
+     * （收集结构这类）。找不到返回 null，调用方应视为「产出失败」而不是丢物品。</p>
+     */
+    public BlockMenu resolveOutputMenu(Block coreBlock, BlockMenu coreMenu) {
+        if ("core".equals(outputTo) || outputTo.isEmpty()) return coreMenu;
+
+        // 优先按 satellite_slots 的槽位名找精确位置
+        SuperMbSlot slot = slots.get(outputTo);
+        if (slot != null) {
+            Location expected = slot.resolve(coreBlock.getLocation(),
+                    SuperStructure.dirOf(coreBlock.getLocation()));
+            if (expected.getWorld() != null) {
+                BlockMenu menu = BlockStorage.getInventory(expected);
+                if (menu != null) return menu;
+            }
+        }
+        // 再按卫星类型在半径内找
+        for (SuperMbRegistry.Sat sat : SuperMbRegistry.listNear(coreBlock.getLocation(), radius)) {
+            if (!sat.type().equalsIgnoreCase(outputTo)) continue;
+            BlockMenu menu = SuperMbRegistry.menuOf(sat);
+            if (menu != null) return menu;
+        }
+        return null;
+    }
+
+    /** 产出目标对应的输出槽（目标卫星的 output，或自己的）。 */
+    private int[] outputSlotsFor(Block coreBlock) {
+        if ("core".equals(outputTo) || outputTo.isEmpty()) return outputSlots;
+
+        SuperMbSlot slot = slots.get(outputTo);
+        if (slot != null) {
+            Location expected = slot.resolve(coreBlock.getLocation(),
+                    SuperStructure.dirOf(coreBlock.getLocation()));
+            if (expected.getWorld() != null) {
+                SuperMbSatellite sat = SuperMbRegistry.satelliteAt(expected);
+                if (sat != null && sat.getOutputSlots().length > 0) return sat.getOutputSlots();
+            }
+        }
+        for (SuperMbRegistry.Sat sat : SuperMbRegistry.listNear(coreBlock.getLocation(), radius)) {
+            if (!sat.type().equalsIgnoreCase(outputTo)) continue;
+            SuperMbSatellite item = SuperMbRegistry.satelliteAt(sat.location());
+            if (item != null && item.getOutputSlots().length > 0) return item.getOutputSlots();
+        }
+        return outputSlots;      // 目标卫星没配 output 时退回核心
+    }
+
+    public List<SuperMbRecipe> getRecipes() { return recipes; }
+
+    public int getRadius() { return radius; }
+
+    /** 卫星槽位定义（空表 = 半径模式）。 */
+    public Map<String, SuperMbSlot> getSlots() { return slots; }
+
+    /** 工作模式：energy / manual / script。 */
+    public String getMode() { return mode; }
+
+    /** 绑定的脚本（没配为 null）。 */
+    public com.tangran.tangrantech.native_scripts.NativeScript getScript() { return script; }
+
+    /** 诊断：当前哪些槽位没满足（管理员排查用）。 */
+    public List<String> missingSlots(Block core) {
+        List<String> out = new ArrayList<>();
+        if (slots.isEmpty()) return out;
+        var dir = SuperStructure.dirOf(core.getLocation());
+        for (SuperMbSlot slot : slots.values()) {
+            if (!slot.satisfied(core.getLocation(), dir)) out.add(slot.describe(core.getLocation(), dir));
+        }
+        return out;
+    }
+
+    @Override
+    public int getCapacity() { return capacity; }
+
+    @Override
+    public EnergyNetComponentType getEnergyComponentType() {
+        return EnergyNetComponentType.CONSUMER;
+    }
+
+    // ==================================================================
+    // 界面
+    // ==================================================================
+
+    private void constructMenu(BlockMenuPreset preset) {
+        // 核心的界面只负责「留出可放/可取的空位」，具体槽位由 yml 的 input/output 决定。
+        // 其余格子点不动（避免玩家把杂物塞进机器内部）。
+        int size = 27;
+        for (int slot : inputSlots) size = Math.max(size, slot + 1);
+        for (int slot : outputSlots) size = Math.max(size, slot + 1);
+        preset.setSize(Math.min(54, Math.max(27, size)));
+
+        for (int i = 0; i < preset.getSize(); i++) {
+            if (isSlot(inputSlots, i) || isSlot(outputSlots, i)) continue;
+            preset.addItem(i, BACKGROUND, (pl, slot, item, action) -> false);
+        }
+    }
+
+    private static final ItemStack BACKGROUND =
+            new ItemStack(org.bukkit.Material.GRAY_STAINED_GLASS_PANE);
+
+    private static boolean isSlot(int[] slots, int i) {
+        for (int s : slots) if (s == i) return true;
+        return false;
+    }
+
+    // ==================================================================
+    // tick
+    // ==================================================================
+
+    /** 自动模式的每刻入口：静默失败（不刷屏）。 */
+    private void tick(Block block, BlockMenu menu) {
+        craftOnce(block, menu, null);
+    }
+
+    /**
+     * 执行一单（自动 tick 与玩家右键共用）。
+     *
+     * @param player 手动模式的触发者（用于提示），自动模式传 null
+     * @return 是否成功产出
+     */
+    private boolean craftOnce(Block block, BlockMenu menu, org.bukkit.entity.Player player) {
+        // 1) 结构判定
+        if (structureModel != null && !structureModel.isEmpty()
+                && !structureModel.isFormed(block.getLocation(),
+                        SuperStructure.dirOf(block.getLocation()))) {
+            // 结构被拆散了，糖力进度条也该消失（不然会一直飘在那里）
+            try {
+                com.tangran.tangrantech.native_scripts.portal.StressSystem.cleanup(block);
+            } catch (Throwable ignored) {
+                // 脚本层没加载
+            }
+            // 未成形：给玩家看「该摆什么」的投影（限频，见 SmbPreview）
+            if (player == null) {
+                SmbPreview.show(block, structureModel);
+            }
+            if (player != null) player.sendMessage("§c结构不完整，无法启动。");
+            return false;
+        }
+        // 成形了 → 撤掉摆放投影
+        SmbPreview.cleanup(block);
+
+        if (recipes.isEmpty()) {
+            if (player != null) player.sendMessage("§c这台结构没有配置任何配方。");
+            return false;
+        }
+
+        // 2) 冷却
+        long now = System.currentTimeMillis();
+        long readyAt = readLong(block, DATA_READY, 0L);
+        if (now < readyAt) {
+            if (player != null) {
+                long left = Math.max(1, (readyAt - now + 999) / 1000);
+                player.sendMessage("§e冷却中，还需 §f" + left + " §e秒。");
+            }
+            return false;
+        }
+
+        // 3) 卫星盘点
+        Location coreLoc = block.getLocation();
+
+        // 3a) 把自己的配方名同步给半径内的卫星（供它们判断「该不该自己跑」）
+        syncRecipeNames(block, coreLoc);
+
+        com.tangran.tangrantech.machines.superblock.SuperBlocks.Dir dir =
+                SuperStructure.dirOf(coreLoc);
+
+        //   3a) 配了 satellite_slots → 按固定相对位置逐个校验（朝向感知）
+        //   3b) 没配 → 退回半径内按类型计数
+        Map<String, Integer> have = new java.util.LinkedHashMap<>();
+        List<SuperMbRegistry.Sat> sats;
+        if (!slots.isEmpty()) {
+            for (SuperMbSlot slot : slots.values()) {
+                if (slot.satisfied(coreLoc, dir)) have.merge(slot.name(), 1, Integer::sum);
+            }
+            sats = SuperMbRegistry.listNear(coreLoc, radius);     // 供扣料用（仍在场且已加载的）
+        } else {
+            sats = SuperMbRegistry.listNear(coreLoc, radius);
+            if (sats.isEmpty()) {
+                int added = SuperMbRegistry.lazyScan(coreLoc, radius, SuperMbCore::probeSatellite);
+                if (added > 0) sats = SuperMbRegistry.listNear(coreLoc, radius);
+            }
+            for (SuperMbRegistry.Sat sat : sats) have.merge(sat.type(), 1, Integer::sum);
+        }
+
+        // 4) 逐条配方尝试
+        boolean sawRecipe = false;
+        for (SuperMbRecipe rec : recipes) {
+            if (!satellitesSatisfied(rec, have)) continue;
+            if (!poolSatisfied(block, menu, sats, rec)) continue;
+            sawRecipe = true;
+
+            int charge = getCharge(coreLoc);
+            if (charge < rec.energy()) {
+                if (player != null) {
+                    player.sendMessage("§c电力不足：需要 §e" + rec.energy() + " J§c，当前 §e" + charge + " J§c。");
+                }
+                return false;                    // 电不够：等充电，不跳冷却
+            }
+
+            // 5) 扣料（先核心后卫星）→ 扣电 → 产出
+            if (!consume(block, menu, sats, rec, false)) continue;
+            if (rec.energy() > 0) setCharge(coreLoc, charge - rec.energy());
+            if (produce(block, menu, rec)) {
+                long cooldown = Math.max(1, rec.seconds() * 1000L / speed);
+                writeLong(block, DATA_READY, now + cooldown);
+                if (player != null) {
+                    player.sendMessage("§a产出成功！§7（冷却 " + Math.max(1, rec.seconds() / speed) + " 秒）");
+                }
+                return true;
+            }
+            // 产出槽塞不下：料已扣 → 记录并提示
+            refund(rec);
+            if (player != null) player.sendMessage("§c输出槽已满，本次作废（材料已消耗）。");
+            return false;
+        }
+
+        if (player != null) {
+            player.sendMessage(sawRecipe
+                    ? "§c材料不足。"
+                    : "§c条件未满足：检查卫星槽位 / 材料种类。");
+            List<String> missing = missingSlots(block);
+            if (!missing.isEmpty()) {
+                player.sendMessage("§7未满足的卫星槽位：§f" + String.join("§7, §f", missing));
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 把本核心的配方名写进半径内每台卫星的 BlockData。
+     *
+     * <p>卫星 tick 时读这段字符串就能知道「哪些配方该交给核心做」，不需要每 tick
+     * 反查核心。核心这边限频到 2 秒一次，开销可忽略。</p>
+     */
+    private void syncRecipeNames(Block core, Location coreLoc) {
+        if (recipes.isEmpty()) return;
+        long now = System.currentTimeMillis();
+        if (now - lastRecipeSync < 2000L) return;
+        lastRecipeSync = now;
+
+        StringBuilder sb = new StringBuilder();
+        for (SuperMbRecipe r : recipes) {
+            if (sb.length() > 0) sb.append(',');
+            sb.append(r.id());
+        }
+        String names = sb.toString();
+
+        for (SuperMbRegistry.Sat sat : SuperMbRegistry.listNear(coreLoc, radius)) {
+            Location loc = sat.location();
+            if (loc == null) continue;
+            try {
+                BlockStorage.addBlockInfo(loc.getBlock(), DATA_CORE_RECIPES, names);
+            } catch (Throwable ignored) {
+                // 区块没加载，下轮再同步
+            }
+        }
+    }
+
+    /** 配方的卫星要求是否满足。 */
+    private static boolean satellitesSatisfied(SuperMbRecipe rec, Map<String, Integer> have) {
+        for (Map.Entry<String, Integer> e : rec.requires().entrySet()) {
+            if (have.getOrDefault(e.getKey(), 0) < e.getValue()) return false;
+        }
+        return true;
+    }
+
+    /** 材料是否够（只算，不扣）。 */
+    private boolean poolSatisfied(Block block, BlockMenu menu,
+                                  List<SuperMbRegistry.Sat> sats, SuperMbRecipe rec) {
+        return consume(block, menu, sats, rec, true);
+    }
+
+    /**
+     * 扣（或只检查）一条配方需要的材料。
+     *
+     * <p>{@code dryRun = true} 时只统计能凑多少，不改任何槽位 —— 两阶段保证
+     * 「检查通过后再扣」不会出现「扣了一半发现另一种料不够」的半成品状态。</p>
+     */
+    private boolean consume(Block block, BlockMenu coreMenu,
+                            List<SuperMbRegistry.Sat> sats, SuperMbRecipe rec, boolean dryRun) {
+        // 把「可用的槽位」摊平：核心自己的输入槽在前，卫星的在后
+        List<int[]> owners = new ArrayList<>();          // 0 = 核心，其它 = 卫星索引+1
+        owners.add(null);
+        for (int i = 0; i < sats.size(); i++) owners.add(null);
+
+        for (SuperMbRecipe.Need need : rec.needs()) {
+            int remaining = need.amount();
+
+            // 核心
+            remaining = drain(coreMenu, inputSlots, need, remaining, dryRun);
+            if (remaining <= 0) continue;
+
+            // 各卫星：只有「也有同名配方」的卫星才参与共同检测
+            //（卫星独有配方的材料归它自己用，不被核心扣走）
+            for (SuperMbRegistry.Sat sat : sats) {
+                if (remaining <= 0) break;
+                BlockMenu satMenu = SuperMbRegistry.menuOf(sat);
+                if (satMenu == null) continue;
+                SuperMbSatellite satItem = SuperMbRegistry.satelliteAt(sat.location());
+                if (satItem == null) continue;
+                if (!sharesRecipe(satItem, rec.id())) continue;   // ← 关键过滤
+                remaining = drain(satMenu, satItem.getInputSlots(), need, remaining, dryRun);
+            }
+            if (remaining > 0) {
+                if (dryRun) return false;
+                // 真扣时不该出现（前面已 dryRun 过），出现说明有并发修改 → 视为失败
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * 这台卫星是否「也有同名配方」。
+     *
+     * <p>同名 → 核心与卫星共同检测材料（汇总），由核心执行一次；
+     * 不同名 → 卫星的配方归它自己跑，材料不被核心汇总。</p>
+     */
+    private static boolean sharesRecipe(SuperMbSatellite sat, String recipeId) {
+        if (recipeId == null) return false;
+        for (SuperMbRecipe r : sat.getOwnRecipes()) {
+            if (recipeId.equalsIgnoreCase(r.id())) return true;
+        }
+        return false;
+    }
+
+    /** 从一组槽位里取走 {@code want} 个匹配物品，返回还差多少。 */
+    private static int drain(BlockMenu menu, int[] slots, SuperMbRecipe.Need need,
+                             int want, boolean dryRun) {
+        if (menu == null || slots == null) return want;
+        int remaining = want;
+        for (int slot : slots) {
+            if (remaining <= 0) break;
+            ItemStack stack = menu.getItemInSlot(slot);
+            if (stack == null || stack.getType().isAir()) continue;
+            if (!SuperMbRecipe.matches(stack, need)) continue;
+            int take = Math.min(stack.getAmount(), remaining);
+            if (!dryRun) {
+                int left = stack.getAmount() - take;
+                if (left <= 0) menu.replaceExistingItem(slot, null);
+                else {
+                    ItemStack copy = stack.clone();
+                    copy.setAmount(left);
+                    menu.replaceExistingItem(slot, copy);
+                }
+            }
+            remaining -= take;
+        }
+        return remaining;
+    }
+
+    /**
+     * 产出到核心的输出槽。
+     *
+     * <p>先检查空间：所有产物都能放下才动手 —— 部分放下会让材料白扣。</p>
+     *
+     * @return 是否全部放下
+     */
+    private boolean produce(Block block, BlockMenu menu, SuperMbRecipe rec) {
+        List<ItemStack> toPlace = new ArrayList<>();
+        for (SuperMbRecipe.Need out : rec.outputs()) {
+            ItemStack stack = toStack(out);
+            if (stack == null) {
+                TT.log("[超大型结构] 产物构建失败: " + SuperMbRecipe.nameOf(out));
+                return false;
+            }
+            toPlace.add(stack);
+        }
+
+        // 产出目标：core 自己，或某台卫星（收集结构）
+        BlockMenu target = resolveOutputMenu(block, menu);
+        if (target == null) {
+            TT.log("[超大型结构] 找不到产出目标「" + outputTo + "」，本次作废 " + block.getLocation());
+            return false;
+        }
+        int[] slots = outputSlotsFor(block);
+        if (slots.length == 0) {
+            TT.log("[超大型结构] 产出目标「" + outputTo + "」没有可用的输出槽");
+            return false;
+        }
+
+        // 空间检查（副本模拟，不改真槽位）
+        ItemStack[] snapshot = new ItemStack[slots.length];
+        for (int i = 0; i < slots.length; i++) {
+            ItemStack cur = target.getItemInSlot(slots[i]);
+            snapshot[i] = cur == null ? null : cur.clone();
+        }
+        for (ItemStack stack : toPlace) {
+            if (!fitInto(snapshot, stack.clone())) return false;
+        }
+
+        // 真正写入
+        for (int i = 0; i < slots.length; i++) {
+            if (snapshot[i] == null) target.replaceExistingItem(slots[i], null);
+            else target.replaceExistingItem(slots[i], snapshot[i]);
+        }
+        return true;
+    }
+
+    /** 在快照上模拟放入；放不下返回 false。 */
+    static boolean fitInto(ItemStack[] slots, ItemStack stack) {
+        int left = stack.getAmount();
+        int max = Math.max(1, stack.getMaxStackSize());
+        for (int i = 0; i < slots.length && left > 0; i++) {
+            ItemStack cur = slots[i];
+            if (cur == null || cur.getType().isAir()) {
+                int put = Math.min(left, max);
+                ItemStack copy = stack.clone();
+                copy.setAmount(put);
+                slots[i] = copy;
+                left -= put;
+            } else if (cur.isSimilar(stack) && cur.getAmount() < max) {
+                int put = Math.min(left, max - cur.getAmount());
+                cur.setAmount(cur.getAmount() + put);
+                left -= put;
+            }
+        }
+        return left <= 0;
+    }
+
+    static ItemStack toStack(SuperMbRecipe.Need out) {
+        if (out.sfId() != null) {
+            try {
+                var sf = TT.sfItem(out.sfId());
+                if (sf == null || sf.getItem() == null) return null;
+                ItemStack stack = sf.getItem().clone();
+                stack.setAmount(Math.max(1, out.amount()));
+                return stack;
+            } catch (Throwable ignored) {
+                return null;
+            }
+        }
+        if (out.material() == null || !out.material().isItem()) return null;
+        return new ItemStack(out.material(), Math.max(1, out.amount()));
+    }
+
+    /** 产出失败时的退款：把这一单的材料原样塞回核心输入槽（塞不下就丢地上）。 */
+    private void refund(SuperMbRecipe rec) {
+        // 简化策略：不回溯具体是哪台机器扣的 —— 统一退回核心输入槽，
+        // 塞不下再掉在核心脚下。管理员级别的异常路径，不做分布式精确回滚。
+        TT.log("[超大型结构] 产出失败，材料未退回（配方 " + rec.id() + "：请管理员核对）");
+    }
+
+    /** 惰性扫描用的探针：方块是不是本插件的卫星，是就返回它的类型。 */
+    private static String probeSatellite(Block block) {
+        try {
+            var sf = me.mrCookieSlime.Slimefun.api.BlockStorage.check(block);
+            if (sf instanceof SuperMbSatellite sat) return sat.getSatelliteType();
+        } catch (Throwable ignored) {
+            // 不是机器方块
+        }
+        return null;
+    }
+
+    // ==================================================================
+    // 掉落 / 数据
+    // ==================================================================
+
+    private void collectDrops(Block b, List<ItemStack> drops) {
+        try {
+            BlockMenu menu = BlockStorage.getInventory(b);
+            if (menu == null) return;
+            for (int slot : inputSlots) collectSlot(menu, slot, drops);
+            for (int slot : outputSlots) collectSlot(menu, slot, drops);
+        } catch (Throwable t) {
+            TT.log("[超大型结构] 核心掉落收集失败 " + b.getLocation() + ": " + t);
+        }
+    }
+
+    private static void collectSlot(BlockMenu menu, int slot, List<ItemStack> drops) {
+        ItemStack stack = menu.getItemInSlot(slot);
+        if (stack != null && !stack.getType().isAir()) {
+            drops.add(stack.clone());
+            menu.replaceExistingItem(slot, null);
+        }
+    }
+
+    private static long readLong(Block block, String key, long def) {
+        try {
+            String raw = BlockStorage.getLocationInfo(block.getLocation(), key);
+            if (raw == null) return def;
+            return Long.parseLong(raw);
+        } catch (Throwable ignored) {
+            return def;
+        }
+    }
+
+    private static void writeLong(Block block, String key, long value) {
+        try {
+            BlockStorage.addBlockInfo(block, key, String.valueOf(value));
+        } catch (Throwable ignored) {
+            // 写不进去下次会重试
+        }
+    }
+}

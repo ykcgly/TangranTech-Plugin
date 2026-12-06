@@ -112,6 +112,18 @@ public final class TangranTechPlugin extends JavaPlugin implements SlimefunAddon
         } catch (Throwable ignored) {
             // 同上
         }
+        // 关掉地形探测器索引库（同样是 SQLite 单连接，不关会留 -wal 句柄）
+        try {
+            com.tangran.tangrantech.machines.geo.ProbeIndex.shutdown();
+        } catch (Throwable ignored) {
+            // 同上
+        }
+        // 清掉大型结构的摆放投影实体
+        try {
+            com.tangran.tangrantech.machines.supermb.SmbPreview.shutdown();
+        } catch (Throwable ignored) {
+            // 同上
+        }
         // 清掉超多方块的分层投影与红色缺块提示实体（/reload、热卸载时实体仍活着）
         try {
             com.tangran.tangrantech.machines.superblock.SuperBlocks.shutdown();

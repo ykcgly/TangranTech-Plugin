@@ -150,6 +150,9 @@ public final class NativeScriptRegistry {
         register(ScriptIds.ASCENSION_PATH, new com.tangran.tangrantech.native_scripts.daofa.AscensionPathScript());
         register(ScriptIds.SPIRIT_CRYSTAL, new com.tangran.tangrantech.native_scripts.daofa.DivineCrystalScript());
         register(ScriptIds.LARGE_STRUCTURE_FILL, new com.tangran.tangrantech.native_scripts.daofa.LargeStructureFillScript());
+        register(ScriptIds.LARGE_STRUCTURE_COMPILER, new com.tangran.tangrantech.native_scripts.daofa.LargeStructureCompilerScript());
+        register(ScriptIds.TERRAIN_PROBE, new com.tangran.tangrantech.native_scripts.portal.TerrainProbeScript());
+        register(ScriptIds.KAI_ZAO_ZHE, new com.tangran.tangrantech.native_scripts.portal.KaiZaoZheScript());
         register(ScriptIds.FINAL_CRAFTING_COMPILER, new com.tangran.tangrantech.native_scripts.daofa.FinalCraftingCompilerScript());
         register(ScriptIds.HEAVEN_CURRENCY_EXCHANGE, new com.tangran.tangrantech.native_scripts.daofa.HeavenCurrencyScript());
         register(ScriptIds.REALM, new com.tangran.tangrantech.native_scripts.daofa.RealmScript());

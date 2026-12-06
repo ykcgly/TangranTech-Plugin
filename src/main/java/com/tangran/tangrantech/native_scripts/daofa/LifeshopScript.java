@@ -663,19 +663,43 @@ public final class LifeshopScript implements NativeLifecycleScript {
      *
      * @param requestedAmount 想买的数量；{@link #BUY_AS_MANY_AS_POSSIBLE} 表示「有多少钱买多少」
      */
-    private static void buyItem(Player player, LifeshopCatalog.Def def, int requestedAmount) {
-        UUID uuid = player.getUniqueId();
+    // ==================================================================
+    // /tr buy 的入口（指令与界面走同一套结算逻辑）
+    // ==================================================================
+
+    /** 一次指令最多买多少个：主背包 36 格 + 副手 1 格，按满栈 64 算是 2368。 */
+    private static final int MAX_BUY_PER_COMMAND = 2368;
+
+    /** 打开当铺主界面（等价于右键浮生当铺）。 */
+    public static void openShop(Player player) {
+        if (player == null) return;
+        openMain(player);
+    }
+
+    /**
+     * 直接购买（不经过界面）。
+     *
+     * <p>内部就是调 {@link #buyItem}，所以限购、余额精度、额外材料、广播规则
+     * 与点界面按钮完全一致，不会出现「指令能买、界面不能买」的分叉。</p>
+     */
+    public static void buyDirect(Player player, LifeshopCatalog.Def def, int amount) {
+        if (player == null || def == null) return;
+        int n = Math.max(1, Math.min(amount, MAX_BUY_PER_COMMAND));
+        if (amount > MAX_BUY_PER_COMMAND) {
+            player.sendMessage(PREFIX + "§e单次最多购买 §f" + MAX_BUY_PER_COMMAND
+                    + " §e个，已按上限处理。");
+        }
+        buyItem(player, def, n);
+    }
+
+    private static void buyItem(Player player, LifeshopCatalog.Def def, int requestedAmount) {        UUID uuid = player.getUniqueId();
         String uuidStr = uuid.toString();
         String name = player.getName();
 
-        // 1) 必须有绑定本人的问天玉碟
-        ItemStack card = PlayerAssets.findBoundCard(player.getInventory(), uuid);
-        if (card == null) {
-            player.sendMessage(PREFIX + "§c背包中没有已绑定的问天玉碟！");
-            return;
-        }
+        // 不再要求背包里有问天玉碟：货币以数据库里该玩家的实际道源/功德为准。
+        // （玉碟现在只是 /tr bind 的解锁凭证与兑换界面的入口）
 
-        // 2) 限购检查
+        // 1) 限购检查
         if (def.limited && PlayerAssets.hasYanhuo(name, def.id)) {
             player.sendMessage("§c您已掌握" + gradientName(def));
             playSound(player, "entity.villager.no", 1.0f, 1.0f);
@@ -728,6 +752,24 @@ public final class LifeshopScript implements NativeLifecycleScript {
         if (amount <= 0) {
             sendShortfall(player, def, daoyuan, gongde, needDaoyuanUnits, daoyuanUnits, needGongde);
             return;
+        }
+
+        // 4.5) 背包容量裁剪：只买装得下的（装不下的部分不扣款、不发货、绝不当掉落物丢地上）
+        //      限购 / 丹方商品不发实物（只记资格），所以不受背包容量限制。
+        if (!def.limited && !def.danfang) {
+            ItemStack proto = LifeshopCatalog.cleanStack(def);
+            int space = freeCapacity(player, proto);
+            if (space <= 0) {
+                player.sendMessage(PREFIX + "§c背包已满，无法购买！"
+                        + "§7请先清理主背包或副手（已占用的格子不算空间）。");
+                playSound(player, "entity.villager.no", 1.0f, 1.0f);
+                return;
+            }
+            if (space < amount) {
+                player.sendMessage(PREFIX + "§e背包剩余空间只够 §f" + space
+                        + " §e个，已按这个数量购买。");
+                amount = space;
+            }
         }
 
         // 5) 发货（限购商品不发实物，只记资格）
@@ -790,6 +832,13 @@ public final class LifeshopScript implements NativeLifecycleScript {
 
         if (def.danfang) {
             PlayerAssets.addDanfang(name, def.id);
+            // 回读校验：资格没真正写进存档就把钱退回去，别让玩家白花
+            if (!PlayerAssets.hasDanfang(name, def.id)) {
+                refund(player, name, daoyuanExact, gongde, needGongde > 0);
+                player.sendMessage(PREFIX + "§c购买失败：丹方资格写入未生效，已退款。请重试或联系管理。");
+                TT.log("[浮生当铺] 丹方资格写入失败，已退款 player=" + name + " id=" + def.id);
+                return;
+            }
             playFanfare(player);
             broadcast(player, def);
             player.sendMessage(PREFIX + "§a您已掌握" + gradientName(def) + "§a，" + costMsg + "§a，"
@@ -798,6 +847,13 @@ public final class LifeshopScript implements NativeLifecycleScript {
         }
         if (def.limited) {
             PlayerAssets.addYanhuo(name, def.id);
+            // 回读校验：同上，写不进去就退款（否则玩家能重复买到同一个限购品）
+            if (!PlayerAssets.hasYanhuo(name, def.id)) {
+                refund(player, name, daoyuanExact, gongde, needGongde > 0);
+                player.sendMessage(PREFIX + "§c购买失败：异火资格写入未生效，已退款。请重试或联系管理。");
+                TT.log("[浮生当铺] 异火资格写入失败，已退款 player=" + name + " id=" + def.id);
+                return;
+            }
             playFanfare(player);
             broadcast(player, def);
             player.sendMessage(PREFIX + "§a您已掌握" + gradientName(def) + "§a，" + costMsg + "§a，"
@@ -810,9 +866,25 @@ public final class LifeshopScript implements NativeLifecycleScript {
         playSound(player, "entity.experience_orb.pickup", 0.6f, 1.2f);
     }
 
+    /**
+     * 退款：把刚扣掉的道源（和功德）写回购买前的值。
+     *
+     * <p>只在「钱已经扣了、但资格没写进存档」这种异常路径上调用。
+     * 传入的是<b>购买前</b>读到的余额快照，直接写回即可精确还原。</p>
+     */
+    private static void refund(Player player, String name, String daoyuanExactBefore,
+                               double gongdeBefore, boolean alsoGongde) {
+        try {
+            PlayerAssets.setDaoyuanExact(name, daoyuanExactBefore);
+            if (alsoGongde) PlayerAssets.setGongde(name, gongdeBefore);
+            PlayerAssets.syncAllCards(player.getInventory(), player.getUniqueId(), name);
+        } catch (Throwable t) {
+            TT.log("[浮生当铺] 退款失败 player=" + name + ": " + t);
+        }
+    }
+
     /** 买不起时的「差在哪」提示。 */
-    private static void sendShortfall(Player player, LifeshopCatalog.Def def,
-                                      double daoyuan, double gongde,
+    private static void sendShortfall(Player player, LifeshopCatalog.Def def,                                      double daoyuan, double gongde,
                                       long needDaoyuanUnits, long daoyuanUnits, double needGongde) {
         List<String> missing = new ArrayList<>();
         if (needDaoyuanUnits > 0 && daoyuanUnits < needDaoyuanUnits) {
@@ -841,8 +913,37 @@ public final class LifeshopScript implements NativeLifecycleScript {
     }
 
     /** 发货，返回实际放入背包的数量（背包满就停，不会把东西丢地上）。 */
-    private static int giveItem(Player player, LifeshopCatalog.Def def, int amount) {
-        ItemStack proto = LifeshopCatalog.cleanStack(def);
+    // ==================================================================
+    // 背包空间计算（主背包 36 格 + 副手 1 格 = 37 格 × 64 = 2368）
+    // ==================================================================
+
+    /**
+     * 还能装下多少个 {@code proto}。
+     *
+     * <p>只算<b>主背包（0..35）+ 副手（40）</b>，盔甲槽不算：
+     * 空槽贡献一整个满栈；已有同种物品的未满堆贡献剩余空间；
+     * <b>被别的东西占着的格子贡献 0</b>（不会为了装货把玩家的物品挤掉）。</p>
+     */
+    private static int freeCapacity(Player player, ItemStack proto) {
+        if (player == null || proto == null || proto.getType().isAir()) return 0;
+        int max = Math.max(1, proto.getMaxStackSize());
+        PlayerInventory inv = player.getInventory();
+        int cap = 0;
+        for (int i = 0; i < 36; i++) cap += slotSpace(inv.getItem(i), proto, max);
+        cap += slotSpace(inv.getItem(40), proto, max);
+        return cap;
+    }
+
+    /** 单个格子的剩余空间。 */
+    private static int slotSpace(ItemStack cur, ItemStack proto, int protoMax) {
+        if (cur == null || cur.getType().isAir()) return protoMax;      // 空槽
+        if (cur.getType() != proto.getType()) return 0;                 // 别的东西占着
+        if (!cur.isSimilar(proto)) return 0;                            // 同材质但 meta 不同（附魔等）→ 不能堆
+        int cap = Math.min(protoMax, cur.getMaxStackSize());
+        return Math.max(0, cap - cur.getAmount());
+    }
+
+    private static int giveItem(Player player, LifeshopCatalog.Def def, int amount) {        ItemStack proto = LifeshopCatalog.cleanStack(def);
         if (proto == null) return 0;
         int max = Math.max(1, proto.getMaxStackSize());
         int added = 0;

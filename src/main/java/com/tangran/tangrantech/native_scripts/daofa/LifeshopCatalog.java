@@ -282,6 +282,56 @@ public final class LifeshopCatalog {
         return n;
     }
 
+    /** 全部商品的扁平列表（手动 + 原版），供 /tr buy 查找与补全。 */
+    public static List<Def> allDefs() {
+        init();
+        List<Def> out = new ArrayList<>();
+        for (List<Def> list : CATALOG.values()) out.addAll(list);
+        return out;
+    }
+
+    /**
+     * 按 {@code id / sfid / 中文名} 查商品（大小写不敏感）。
+     *
+     * <p>匹配优先级：id 精确 → 显示名精确 → 中文名精确 → 显示名/中文名「包含」。
+     * 「包含」只在<b>唯一命中</b>时采纳 —— 命令行的场景里猜错商品比查不到更糟
+     * （玩家会以为买到了别的东西）。</p>
+     *
+     * @return 唯一命中的商品；查不到或有歧义返回 null
+     */
+    public static Def find(String key) {
+        if (key == null || key.isBlank()) return null;
+        String k = key.trim();
+        List<Def> all = allDefs();
+        // 1) id / sfid 精确
+        for (Def d : all) if (d.id != null && d.id.equalsIgnoreCase(k)) return d;
+        // 2) 显示名精确
+        for (Def d : all) if (d.name != null && d.name.equals(k)) return d;
+        // 3) 原版中文名精确
+        for (Def d : all) if (d.zhName != null && !d.zhName.isEmpty() && d.zhName.equals(k)) return d;
+        // 4) 包含匹配（必须唯一）
+        Def hit = null;
+        for (Def d : all) {
+            boolean m = (d.name != null && d.name.contains(k))
+                    || (d.zhName != null && !d.zhName.isEmpty() && d.zhName.contains(k));
+            if (!m) continue;
+            if (hit != null) return null;      // 命中多个 → 歧义，交回调用方提示
+            hit = d;
+        }
+        return hit;
+    }
+
+    /** tab 补全用：按 id 前缀匹配，最多 {@code limit} 条。 */
+    public static List<String> searchIds(String prefix, int limit) {
+        List<String> out = new ArrayList<>();
+        String p = prefix == null ? "" : prefix.trim().toLowerCase(Locale.ROOT);
+        for (Def d : allDefs()) {
+            if (out.size() >= limit) break;
+            if (d.id != null && d.id.toLowerCase(Locale.ROOT).startsWith(p)) out.add(d.id);
+        }
+        return out;
+    }
+
     /** 商品的显示名。 */
     public static String itemName(Def def) {
         if (def == null) return "?";

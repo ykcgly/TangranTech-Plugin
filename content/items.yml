@@ -268,6 +268,17 @@ Tr_rz23:
       - "&d&lBOSS战场地中央最上方屏障替换为基岩，使用新道具挑战区域清除器右键基岩可以清除该场地"
     material: name_tag
   recipe_type: NULL
+Tr_rz24:
+  lateInit: false
+  item_group: Tr_rz
+  item:
+    name: "{#b1f03d}&l日志&f&l24"
+    lore: 
+      - "&f&l2026.12.5更新"
+      - "&d&l加入大型结构编译器"
+      - "&d&l加入快捷指令，详情输入&f&l/tr help"
+    material: name_tag
+  recipe_type: NULL
 Tr_sugar:
   lateInit: false
   item_group: Tr_czcl
@@ -2659,6 +2670,20 @@ Tr_zkhctbyq:
       - '&7管理员专用'
       - '&8中章管理员物品'
   recipe_type: TR_WFZZ_TYPE
+Tr_dxjgbyq:
+  lateInit: false
+  placeable: false
+  item_group: Tr_glywp
+  script: 道法/大型结构编译器
+  item:
+    glow: true
+    material_type: mc
+    material: structure_block
+    name: '{#d18bdf}&l&o大{#b45ce6}&l&o型{#962ced}&l&o结{#9e3eed}&l&o构{#a650ed}&l&o编{#a33edc}&l&o译{#a02bca}&l&o器&r'
+    lore:
+      - '&7管理员专用'
+      - '&8中章管理员物品'
+  recipe_type: TR_WFZZ_TYPE
 # ===== 破法弓（双子经营小游戏的最终产物）=====
 Tr_pfg:
   lateInit: false
@@ -2692,3 +2717,311 @@ Tr_tangxin:
       - '{#fbcfe8}一颗凝结了糖然法则的心脏。'
       - '{#c4b5fd}可在任务九换取中章装备全套。'
   recipe_type: TR_ZKHCT_TYPE
+
+
+# ==================================================================
+#  GEO 专属物质（由地形探测器标记、开凿者开采产出）
+#  recipe_type 统一 TR_KC_TYPE；配方 1=地形探测器 2=开凿者
+# ==================================================================
+Tr_geo_data_dust:
+  placeable: false
+  lateInit: false
+  item_group: Tr_csmcl
+  item:
+    glow: true
+    material_type: mc
+    material: GLOWSTONE_DUST
+    name: '&7数据尘埃'
+    lore:
+      - '&8地脉里逸散的原始数据碎片'
+      - '&7由地形探测器标记、开凿者开采获得'
+  recipe_type: TR_KC_TYPE
+  recipe:
+    1:
+      material_type: slimefun
+      material: Tr_dxtcq
+    2:
+      material_type: slimefun
+      material: Tr_kzz
+Tr_geo_logic_shaving:
+  placeable: false
+  lateInit: false
+  item_group: Tr_csmcl
+  item:
+    glow: true
+    material_type: mc
+    material: PRISMARINE_SHARD
+    name: '&f逻辑碎屑'
+    lore:
+      - '&8断裂的运算单元残片'
+      - '&7由地形探测器标记、开凿者开采获得'
+  recipe_type: TR_KC_TYPE
+  recipe:
+    1:
+      material_type: slimefun
+      material: Tr_dxtcq
+    2:
+      material_type: slimefun
+      material: Tr_kzz
+Tr_geo_arc_slag:
+  placeable: false
+  lateInit: false
+  item_group: Tr_csmcl
+  item:
+    glow: true
+    material_type: mc
+    material: REDSTONE
+    name: '&c电弧渣'
+    lore:
+      - '&8高压电弧冷却后的残渣'
+      - '&7由地形探测器标记、开凿者开采获得'
+  recipe_type: TR_KC_TYPE
+  recipe:
+    1:
+      material_type: slimefun
+      material: Tr_dxtcq
+    2:
+      material_type: slimefun
+      material: Tr_kzz
+Tr_geo_lattice_grain:
+  placeable: false
+  lateInit: false
+  item_group: Tr_csmcl
+  item:
+    glow: true
+    material_type: mc
+    material: AMETHYST_SHARD
+    name: '&d晶格粒'
+    lore:
+      - '&8规则排列的晶体微粒'
+      - '&7由地形探测器标记、开凿者开采获得'
+  recipe_type: TR_KC_TYPE
+  recipe:
+    1:
+      material_type: slimefun
+      material: Tr_dxtcq
+    2:
+      material_type: slimefun
+      material: Tr_kzz
+Tr_geo_plasma_nodule:
+  placeable: false
+  lateInit: false
+  item_group: Tr_csmcl
+  item:
+    glow: true
+    material_type: mc
+    material: MAGMA_CREAM
+    name: '&6等离子核'
+    lore:
+      - '&8被约束在固态外壳里的等离子团'
+      - '&7由地形探测器标记、开凿者开采获得'
+  recipe_type: TR_KC_TYPE
+  recipe:
+    1:
+      material_type: slimefun
+      material: Tr_dxtcq
+    2:
+      material_type: slimefun
+      material: Tr_kzz
+Tr_geo_phase_fragment:
+  placeable: false
+  lateInit: false
+  item_group: Tr_csmcl
+  item:
+    glow: true
+    material_type: mc
+    material: PHANTOM_MEMBRANE
+    name: '&b相位碎片'
+    lore:
+      - '&8半透明，观测时位置会轻微漂移'
+      - '&7由地形探测器标记、开凿者开采获得'
+  recipe_type: TR_KC_TYPE
+  recipe:
+    1:
+      material_type: slimefun
+      material: Tr_dxtcq
+    2:
+      material_type: slimefun
+      material: Tr_kzz
+Tr_geo_magnetic_domain:
+  placeable: false
+  lateInit: false
+  item_group: Tr_csmcl
+  item:
+    glow: true
+    material_type: mc
+    material: IRON_NUGGET
+    name: '&7磁畴块'
+    lore:
+      - '&8磁化方向自锁的微小区域'
+      - '&7由地形探测器标记、开凿者开采获得'
+  recipe_type: TR_KC_TYPE
+  recipe:
+    1:
+      material_type: slimefun
+      material: Tr_dxtcq
+    2:
+      material_type: slimefun
+      material: Tr_kzz
+Tr_geo_resonance_cell:
+  placeable: false
+  lateInit: false
+  item_group: Tr_csmcl
+  item:
+    glow: true
+    material_type: mc
+    material: ECHO_SHARD
+    name: '&3谐振胞'
+    lore:
+      - '&8持续发出单一频率的共鸣'
+      - '&7由地形探测器标记、开凿者开采获得'
+  recipe_type: TR_KC_TYPE
+  recipe:
+    1:
+      material_type: slimefun
+      material: Tr_dxtcq
+    2:
+      material_type: slimefun
+      material: Tr_kzz
+Tr_geo_quantum_knot:
+  placeable: false
+  lateInit: false
+  item_group: Tr_csmcl
+  item:
+    glow: true
+    material_type: mc
+    material: GLOW_INK_SAC
+    name: '&5量子结'
+    lore:
+      - '&8纠缠态无法单独拆解的结'
+      - '&7由地形探测器标记、开凿者开采获得'
+  recipe_type: TR_KC_TYPE
+  recipe:
+    1:
+      material_type: slimefun
+      material: Tr_dxtcq
+    2:
+      material_type: slimefun
+      material: Tr_kzz
+Tr_geo_topology_shell:
+  placeable: false
+  lateInit: false
+  item_group: Tr_csmcl
+  item:
+    glow: true
+    material_type: mc
+    material: NAUTILUS_SHELL
+    name: '&9拓扑壳'
+    lore:
+      - '&8形变不破的闭合曲面'
+      - '&7由地形探测器标记、开凿者开采获得'
+  recipe_type: TR_KC_TYPE
+  recipe:
+    1:
+      material_type: slimefun
+      material: Tr_dxtcq
+    2:
+      material_type: slimefun
+      material: Tr_kzz
+Tr_geo_superconduct_film:
+  placeable: false
+  lateInit: false
+  item_group: Tr_csmcl
+  item:
+    glow: true
+    material_type: mc
+    material: SCUTE
+    name: '&b超导膜'
+    lore:
+      - '&8电阻恒为零的极薄镀层'
+      - '&7由地形探测器标记、开凿者开采获得'
+  recipe_type: TR_KC_TYPE
+  recipe:
+    1:
+      material_type: slimefun
+      material: Tr_dxtcq
+    2:
+      material_type: slimefun
+      material: Tr_kzz
+Tr_geo_antimatter_bead:
+  placeable: false
+  lateInit: false
+  item_group: Tr_csmcl
+  item:
+    glow: true
+    material_type: mc
+    material: FIREWORK_STAR
+    name: '&d反物质珠'
+    lore:
+      - '&8被场约束的反物质微滴'
+      - '&8接触常规物质即湮灭'
+      - '&7由地形探测器标记、开凿者开采获得'
+  recipe_type: TR_KC_TYPE
+  recipe:
+    1:
+      material_type: slimefun
+      material: Tr_dxtcq
+    2:
+      material_type: slimefun
+      material: Tr_kzz
+Tr_geo_darkmatter_tuft:
+  placeable: false
+  lateInit: false
+  item_group: Tr_csmcl
+  item:
+    glow: true
+    material_type: mc
+    material: BLACK_DYE
+    name: '&8暗物质絮'
+    lore:
+      - '&8不与光发生任何作用的絮状物'
+      - '&7由地形探测器标记、开凿者开采获得'
+  recipe_type: TR_KC_TYPE
+  recipe:
+    1:
+      material_type: slimefun
+      material: Tr_dxtcq
+    2:
+      material_type: slimefun
+      material: Tr_kzz
+Tr_geo_singularity_echo:
+  placeable: false
+  lateInit: false
+  item_group: Tr_csmcl
+  item:
+    glow: true
+    material_type: mc
+    material: END_CRYSTAL
+    name: '&5奇点残响'
+    lore:
+      - '&8某个已经蒸发的奇点留下的回声'
+      - '&7由地形探测器标记、开凿者开采获得'
+  recipe_type: TR_KC_TYPE
+  recipe:
+    1:
+      material_type: slimefun
+      material: Tr_dxtcq
+    2:
+      material_type: slimefun
+      material: Tr_kzz
+Tr_geo_entropy_shard:
+  placeable: false
+  lateInit: false
+  item_group: Tr_csmcl
+  item:
+    glow: true
+    material_type: mc
+    material: HEART_OF_THE_SEA
+    name: '&c熵之晶'
+    lore:
+      - '&8时间在它旁边会显得更快'
+      - '&8关键材料'
+      - '&7由地形探测器标记、开凿者开采获得'
+  recipe_type: TR_KC_TYPE
+  recipe:
+    1:
+      material_type: slimefun
+      material: Tr_dxtcq
+    2:
+      material_type: slimefun
+      material: Tr_kzz

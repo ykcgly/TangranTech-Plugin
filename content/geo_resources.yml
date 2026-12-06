@@ -1,0 +1,323 @@
+# ==================================================================
+#  GEO 资源池（geo_resources.yml）
+#  格式对齐 RSC（Slimecustomizer）的 geo_resources 类型
+#
+#  ★ = 必填
+#
+#  ★<ID>              资源 id，仅大写字母 / 数字 / 下划线
+#  ★item_group        所在物品组 id
+#  ★item              通用物品格式（name / material / material_type / lore / glow …）
+#                       material_type: slimefun 时，material 填 items.yml 里的物品 id
+#  ★max_deviation     每个区块该资源数量的最大偏差
+#  ★geo_name          探测界面里显示的资源名（可写 & 颜色码）
+#  ★supply            默认数量；写成单个数字 = 该维度所有群系都用这个值
+#  obtain_from_geo_miner  是否可被探测 / 开采（false = 定义保留但探测器忽略）
+#  recipe_type        配方类型（这里是 TR_KC_TYPE）
+#  recipe             合成该资源的配方材料
+#  drop_from / drop_chance / drop_amount   挖掘方块掉落
+
+GEO_DATA_DUST:
+  item_group: Tr_csmcl
+  item:
+    name: '&7数据尘埃'
+    material_type: slimefun
+    material: Tr_geo_data_dust
+    lore:
+      - '&8地脉里逸散的原始数据碎片'
+  recipe_type: TR_KC_TYPE
+  recipe:
+    1: { material_type: slimefun, material: Tr_dxtcq }
+    2: { material_type: slimefun, material: Tr_kzz }
+  max_deviation: 16
+  obtain_from_geo_miner: true
+  geo_name: '&7数据尘埃'
+  supply:
+    normal: 64
+    nether: 0
+    the_end: 0
+
+GEO_LOGIC_SHAVING:
+  item_group: Tr_csmcl
+  item:
+    name: '&f逻辑碎屑'
+    material_type: slimefun
+    material: Tr_geo_logic_shaving
+    lore:
+      - '&8断裂的运算单元残片'
+  recipe_type: TR_KC_TYPE
+  recipe:
+    1: { material_type: slimefun, material: Tr_dxtcq }
+    2: { material_type: slimefun, material: Tr_kzz }
+  max_deviation: 16
+  obtain_from_geo_miner: true
+  geo_name: '&f逻辑碎屑'
+  supply:
+    normal: 64
+    nether: 0
+    the_end: 0
+
+GEO_ARC_SLAG:
+  item_group: Tr_csmcl
+  item:
+    name: '&c电弧渣'
+    material_type: slimefun
+    material: Tr_geo_arc_slag
+    lore:
+      - '&8高压电弧冷却后的残渣'
+  recipe_type: TR_KC_TYPE
+  recipe:
+    1: { material_type: slimefun, material: Tr_dxtcq }
+    2: { material_type: slimefun, material: Tr_kzz }
+  max_deviation: 16
+  obtain_from_geo_miner: true
+  geo_name: '&c电弧渣'
+  supply:
+    normal: 64
+    nether: 0
+    the_end: 0
+
+GEO_LATTICE_GRAIN:
+  item_group: Tr_csmcl
+  item:
+    name: '&d晶格粒'
+    material_type: slimefun
+    material: Tr_geo_lattice_grain
+    lore:
+      - '&8规则排列的晶体微粒'
+  recipe_type: TR_KC_TYPE
+  recipe:
+    1: { material_type: slimefun, material: Tr_dxtcq }
+    2: { material_type: slimefun, material: Tr_kzz }
+  max_deviation: 16
+  obtain_from_geo_miner: true
+  geo_name: '&d晶格粒'
+  supply:
+    normal: 64
+    nether: 0
+    the_end: 0
+
+
+GEO_PLASMA_NODULE:
+  item_group: Tr_csmcl
+  item:
+    name: '&6等离子核'
+    material_type: slimefun
+    material: Tr_geo_plasma_nodule
+    lore:
+      - '&8被约束在固态外壳里的等离子团'
+  recipe_type: TR_KC_TYPE
+  recipe:
+    1: { material_type: slimefun, material: Tr_dxtcq }
+    2: { material_type: slimefun, material: Tr_kzz }
+  max_deviation: 10
+  obtain_from_geo_miner: true
+  geo_name: '&6等离子核'
+  supply:
+    normal: 32
+    nether: 0
+    the_end: 0
+
+GEO_PHASE_FRAGMENT:
+  item_group: Tr_csmcl
+  item:
+    name: '&b相位碎片'
+    material_type: slimefun
+    material: Tr_geo_phase_fragment
+    lore:
+      - '&8半透明，观测时位置会轻微漂移'
+  recipe_type: TR_KC_TYPE
+  recipe:
+    1: { material_type: slimefun, material: Tr_dxtcq }
+    2: { material_type: slimefun, material: Tr_kzz }
+  max_deviation: 10
+  obtain_from_geo_miner: true
+  geo_name: '&b相位碎片'
+  supply:
+    normal: 32
+    nether: 0
+    the_end: 0
+
+GEO_MAGNETIC_DOMAIN:
+  item_group: Tr_csmcl
+  item:
+    name: '&7磁畴块'
+    material_type: slimefun
+    material: Tr_geo_magnetic_domain
+    lore:
+      - '&8磁化方向自锁的微小区域'
+  recipe_type: TR_KC_TYPE
+  recipe:
+    1: { material_type: slimefun, material: Tr_dxtcq }
+    2: { material_type: slimefun, material: Tr_kzz }
+  max_deviation: 10
+  obtain_from_geo_miner: true
+  geo_name: '&7磁畴块'
+  supply:
+    normal: 32
+    nether: 0
+    the_end: 0
+
+GEO_RESONANCE_CELL:
+  item_group: Tr_csmcl
+  item:
+    name: '&3谐振胞'
+    material_type: slimefun
+    material: Tr_geo_resonance_cell
+    lore:
+      - '&8持续发出单一频率的共鸣'
+  recipe_type: TR_KC_TYPE
+  recipe:
+    1: { material_type: slimefun, material: Tr_dxtcq }
+    2: { material_type: slimefun, material: Tr_kzz }
+  max_deviation: 10
+  obtain_from_geo_miner: true
+  geo_name: '&3谐振胞'
+  supply:
+    normal: 32
+    nether: 0
+    the_end: 0
+
+
+GEO_QUANTUM_KNOT:
+  item_group: Tr_csmcl
+  item:
+    name: '&5量子结'
+    material_type: slimefun
+    material: Tr_geo_quantum_knot
+    lore:
+      - '&8纠缠态无法单独拆解的结'
+  recipe_type: TR_KC_TYPE
+  recipe:
+    1: { material_type: slimefun, material: Tr_dxtcq }
+    2: { material_type: slimefun, material: Tr_kzz }
+  max_deviation: 6
+  obtain_from_geo_miner: true
+  geo_name: '&5量子结'
+  supply:
+    normal: 16
+    nether: 0
+    the_end: 0
+
+GEO_TOPOLOGY_SHELL:
+  item_group: Tr_csmcl
+  item:
+    name: '&9拓扑壳'
+    material_type: slimefun
+    material: Tr_geo_topology_shell
+    lore:
+      - '&8形变不破的闭合曲面'
+  recipe_type: TR_KC_TYPE
+  recipe:
+    1: { material_type: slimefun, material: Tr_dxtcq }
+    2: { material_type: slimefun, material: Tr_kzz }
+  max_deviation: 6
+  obtain_from_geo_miner: true
+  geo_name: '&9拓扑壳'
+  supply:
+    normal: 16
+    nether: 0
+    the_end: 0
+
+GEO_SUPERCONDUCT_FILM:
+  item_group: Tr_csmcl
+  item:
+    name: '&b超导膜'
+    material_type: slimefun
+    material: Tr_geo_superconduct_film
+    lore:
+      - '&8电阻恒为零的极薄镀层'
+  recipe_type: TR_KC_TYPE
+  recipe:
+    1: { material_type: slimefun, material: Tr_dxtcq }
+    2: { material_type: slimefun, material: Tr_kzz }
+  max_deviation: 6
+  obtain_from_geo_miner: true
+  geo_name: '&b超导膜'
+  supply:
+    normal: 16
+    nether: 0
+    the_end: 0
+
+
+GEO_ANTIMATTER_BEAD:
+  item_group: Tr_csmcl
+  item:
+    name: '&d反物质珠'
+    material_type: slimefun
+    material: Tr_geo_antimatter_bead
+    lore:
+      - '&8被场约束的反物质微滴'
+      - '&8接触常规物质即湮灭'
+  recipe_type: TR_KC_TYPE
+  recipe:
+    1: { material_type: slimefun, material: Tr_dxtcq }
+    2: { material_type: slimefun, material: Tr_kzz }
+  max_deviation: 4
+  obtain_from_geo_miner: true
+  geo_name: '&d反物质珠'
+  supply:
+    normal: 10
+    nether: 0
+    the_end: 0
+
+GEO_DARKMATTER_TUFT:
+  item_group: Tr_csmcl
+  item:
+    name: '&8暗物质絮'
+    material_type: slimefun
+    material: Tr_geo_darkmatter_tuft
+    lore:
+      - '&8不与光发生任何作用的絮状物'
+  recipe_type: TR_KC_TYPE
+  recipe:
+    1: { material_type: slimefun, material: Tr_dxtcq }
+    2: { material_type: slimefun, material: Tr_kzz }
+  max_deviation: 4
+  obtain_from_geo_miner: true
+  geo_name: '&8暗物质絮'
+  supply:
+    normal: 10
+    nether: 0
+    the_end: 0
+
+
+GEO_SINGULARITY_ECHO:
+  item_group: Tr_csmcl
+  item:
+    name: '&5奇点残响'
+    material_type: slimefun
+    material: Tr_geo_singularity_echo
+    lore:
+      - '&8某个已经蒸发的奇点留下的回声'
+  recipe_type: TR_KC_TYPE
+  recipe:
+    1: { material_type: slimefun, material: Tr_dxtcq }
+    2: { material_type: slimefun, material: Tr_kzz }
+  max_deviation: 3
+  obtain_from_geo_miner: true
+  geo_name: '&5奇点残响'
+  supply:
+    normal: 6
+    nether: 0
+    the_end: 0
+
+GEO_ENTROPY_SHARD:
+  item_group: Tr_csmcl
+  item:
+    name: '&c熵之晶'
+    material_type: slimefun
+    material: Tr_geo_entropy_shard
+    lore:
+      - '&8时间在它旁边会显得更快'
+      - '&8关键材料'
+  recipe_type: TR_KC_TYPE
+  recipe:
+    1: { material_type: slimefun, material: Tr_dxtcq }
+    2: { material_type: slimefun, material: Tr_kzz }
+  max_deviation: 3
+  obtain_from_geo_miner: true
+  geo_name: '&c熵之晶'
+  supply:
+    normal: 6
+    nether: 0
+    the_end: 0

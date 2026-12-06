@@ -59,7 +59,10 @@ configurations.compileClasspath {
 val contentFiles = listOf(
     "groups.yml", "recipe_types.yml", "items.yml", "machines.yml", "mob_drops.yml",
     "recipe_machines.yml", "mb_machines.yml", "template_machines.yml", "menus.yml",
-    "generators.yml", "mat_generators.yml", "super_multi_block_machines.yml"
+    "generators.yml", "mat_generators.yml", "super_multi_block_machines.yml",
+    // 新增 content 时必须加进这个白名单，否则不会拷进 jar，
+    // 运行期 plugin.getResource() 拿不到 → 对应 loader 读到空配置（静默失效）
+    "geo_resources.yml", "super_mb_machine.yml"
 )
 
 tasks.processResources {

@@ -677,6 +677,96 @@ public final class QuestsScript implements NativeLifecycleScript {
     }
 
     // ------------------------------------------------------------------
+    // 对外入口（/tr set stage 用）
+    // ------------------------------------------------------------------
+
+    /**
+     * 按 taskId 强制完成一个任务并发放奖励。
+     *
+     * <p>与界面点击的差别：<b>不检查达成条件、不扣除上交材料</b>——管理员指令的语义是
+     * 「直接给」。但仍然走 {@link #completeTask}（含前置任务校验）与 {@code reward} 回调，
+     * 所以存档形状、奖励内容与玩家自己完成时完全一致。</p>
+     *
+     * <p>{@code final_hour} 这类"不打完成标记只解锁 BOSS"的特殊任务也一并标记完成 ——
+     * 管理员要的是跳过，不是复刻条件。</p>
+     *
+     * @return 是否本次新完成（原本就完成过返回 false）
+     */
+    public static boolean completeTaskById(Player player, String taskId) {
+        if (player == null || taskId == null) return false;
+        int index = taskIndex(taskId);
+        if (index < 0) {
+            TT.log("[任务] 未知任务 id: " + taskId);
+            return false;
+        }
+        try {
+            Map<String, Object> data = loadTaskData(player.getName());
+            if (!completeTask(player.getName(), taskId, data)) return false;
+            TaskDef task = TASKS.get(index);
+            if (task.reward() != null) {
+                try {
+                    task.reward().test(player);
+                } catch (Throwable t) {
+                    TT.log("[任务] 发放奖励失败 " + taskId + ": " + t);
+                }
+            }
+            return true;
+        } catch (Throwable t) {
+            TT.log("[任务] 强制完成失败 " + taskId + ": " + t);
+            return false;
+        }
+    }
+
+    /** 全部任务 id（补全 / 自检用）。 */
+    public static java.util.List<String> taskIds() {
+        java.util.List<String> out = new ArrayList<>();
+        for (TaskDef t : TASKS) out.add(t.id());
+        return out;
+    }
+
+    /**
+     * 某个任务是否已完成（供权限门禁查询，不产生任何副作用）。
+     *
+     * @param playerName 玩家名；离线也能查（读存档）
+     * @param taskId     任务 id，如 {@code sugar_heart}
+     */
+    public static boolean hasCompletedTask(String playerName, String taskId) {
+        if (playerName == null || taskId == null) return false;
+        try {
+            return hasCompleted(loadTaskData(playerName), taskId);
+        } catch (Throwable t) {
+            TT.log("[任务] 查询完成状态失败 " + playerName + "/" + taskId + ": " + t);
+            return false;
+        }
+    }
+
+    /**
+     * 撤销一个任务的完成标记（供 {@code /tr set stage} 回退用）。
+     *
+     * <p>只删 {@code completed} 里那条记录，<b>不回收已经发出的奖励</b> ——
+     * 管理员回退的是「进度」，不是「没收玩家已经拿到手的东西」。</p>
+     *
+     * <p>连带后果：撤销后该任务可以再次完成并<b>再次领奖</b>。这是管理员主动回退的
+     * 必然结果，需要防刷的话由管理员自行控制。</p>
+     *
+     * @return 是否真的删掉了一条记录（本来就没完成返回 false）
+     */
+    public static boolean resetTask(String playerName, String taskId) {
+        if (playerName == null || taskId == null) return false;
+        try {
+            Map<String, Object> data = loadTaskData(playerName);
+            List<Object> list = Json.arr(data, "completed");
+            boolean removed = list.removeIf(o -> taskId.equalsIgnoreCase(String.valueOf(o)));
+            if (!removed) return false;
+            saveTaskData(playerName, data);
+            return true;
+        } catch (Throwable t) {
+            TT.log("[任务] 撤销完成标记失败 " + playerName + "/" + taskId + ": " + t);
+            return false;
+        }
+    }
+
+    // ------------------------------------------------------------------
     // 任务九的奖励
     // ------------------------------------------------------------------
 

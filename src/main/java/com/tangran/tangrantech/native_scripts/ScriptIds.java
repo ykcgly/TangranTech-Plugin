@@ -35,6 +35,7 @@ public final class ScriptIds {
     public static final String ASCENSION_PATH = "道法/升维之路";
     public static final String REALM = "道法/境界";
     public static final String LARGE_STRUCTURE_FILL = "道法/大型结构填充";
+    public static final String LARGE_STRUCTURE_COMPILER = "道法/大型结构编译器";
     public static final String HEAVEN_CURRENCY_EXCHANGE = "道法/天道货币兑换";
     public static final String FLOATING_PAWN_SHOP = "道法/浮生当铺";
     public static final String SPIRIT_CRYSTAL = "道法/神晶获取";
@@ -43,6 +44,10 @@ public final class ScriptIds {
     public static final String AUTO_TAIXU_HUB = "道法/自动太虚枢机";
     public static final String EQUIPMENT = "道法/装备";
     public static final String EXOTIC_FLAME_CHOICE = "道法/异火选择";
+
+    // ---- 传送门/ 子目录脚本 ----
+    public static final String TERRAIN_PROBE = "传送门/地形探测器";
+    public static final String KAI_ZAO_ZHE = "传送门/开凿者";
 
     /** 全部脚本名（用于日志与自检）。 */
     public static String[] all() {
@@ -53,9 +58,11 @@ public final class ScriptIds {
                 RAW_SUGAR_WATER,
                 BOSS_BATTLE, PILLS, QUESTS, STORAGE_SPACE, STORAGE_SPACE_OPEN,
                 FULL_ANALYSIS, ASCENSION_PATH, REALM,
-                LARGE_STRUCTURE_FILL, HEAVEN_CURRENCY_EXCHANGE, FLOATING_PAWN_SHOP,
+                LARGE_STRUCTURE_FILL, LARGE_STRUCTURE_COMPILER,
+                HEAVEN_CURRENCY_EXCHANGE, FLOATING_PAWN_SHOP,
                 SPIRIT_CRYSTAL, FINAL_CRAFTING_TABLE, FINAL_CRAFTING_COMPILER,
                 AUTO_TAIXU_HUB, EQUIPMENT, EXOTIC_FLAME_CHOICE,
+                TERRAIN_PROBE, KAI_ZAO_ZHE,
         };
     }
 }

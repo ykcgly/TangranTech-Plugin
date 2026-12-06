@@ -527,6 +527,178 @@ public final class PillsScript implements NativeLifecycleScript {
     // 品阶
     // ------------------------------------------------------------------
 
+    // ------------------------------------------------------------------
+    // 对外入口（/tr set jingjie dandao、/tr give danyao 用）
+    // ------------------------------------------------------------------
+
+    /** 丹道境界的阶数上限（我 0=未入阶 … 5=丹帝）。 */
+    public static int maxDanRank() {
+        return RANK_ORDER.size() - 1;
+    }
+
+    /** 丹道境界名（0=未入阶 … 5=丹帝）；越界自动夹到两端。 */
+    public static String danRankName(int level) {
+        int i = Math.max(0, Math.min(level, RANK_ORDER.size() - 1));
+        return RANK_ORDER.get(i);
+    }
+
+    /** 全部丹道境界名，按阶数顺序（补全用）。 */
+    public static List<String> danRankNames() {
+        return RANK_ORDER;
+    }
+
+    /** 当前熟练度对应的丹道境界名。 */
+    public static String currentDanRank(String playerName) {
+        return rankOf(danfangExp(playerName));
+    }
+
+    /**
+     * 把丹道境界直接设到第 {@code level} 阶（0=未入阶 … 5=丹帝）。
+     *
+     * <p>熟练度被写成该阶的门槛值（取 {@code RANK_EXP_REQ}），已拥有的丹方不动。
+     * 写完<b>回读校验</b>，写不进去就返回 -1，不假装成功。</p>
+     *
+     * @return 写入后的熟练度；失败返回 -1
+     */
+    public static int setDanRank(String playerName, int level) {
+        if (playerName == null || playerName.isBlank()) return -1;
+        int idx = Math.max(0, Math.min(level, RANK_EXP_REQ.length - 1));
+        int exp = RANK_EXP_REQ[idx];
+        try {
+            saveExp(playerName, exp);
+            return danfangExp(playerName) == exp ? exp : -1;
+        } catch (Throwable t) {
+            TT.log("[丹药] 设置丹道境界失败 player=" + playerName + ": " + t);
+            return -1;
+        }
+    }
+
+    /** 全部丹药 id（Tr_dy01..09）。 */
+    public static List<String> pillIds() {
+        List<String> out = new ArrayList<>();
+        for (Formula f : FORMULAS) out.add(f.pill());
+        return out;
+    }
+
+    /** 丹药 id → 中文名；未知返回 null。 */
+    public static String pillNameOf(String pillId) {
+        if (pillId == null) return null;
+        for (Formula f : FORMULAS) {
+            if (f.pill().equalsIgnoreCase(pillId) || f.id().equalsIgnoreCase(pillId)) return f.name();
+        }
+        return null;
+    }
+
+    /** 按 id 或中文名解析丹药 id；解析不到返回 null。 */
+    public static String resolvePillId(String key) {
+        if (key == null || key.isBlank()) return null;
+        String k = key.trim();
+        for (Formula f : FORMULAS) {
+            if (f.pill().equalsIgnoreCase(k) || f.id().equalsIgnoreCase(k)) return f.pill();
+        }
+        for (Formula f : FORMULAS) {
+            if (f.name().equals(k)) return f.pill();
+        }
+        // 只允许「唯一命中」的包含匹配，避免"丹"字一次命中九个
+        String hit = null;
+        for (Formula f : FORMULAS) {
+            if (!f.name().contains(k)) continue;
+            if (hit != null) return null;
+            hit = f.pill();
+        }
+        return hit;
+    }
+
+    /** 按 id 或中文名建一颗丹药物品堆（品阶用默认「无暇」）。 */
+    public static ItemStack createPill(String key, int amount) {
+        return createPill(key, DEFAULT_QUALITY, amount);
+    }
+
+    /**
+     * 按 id 或中文名建一颗带品阶的丹药物品堆。
+     *
+     * <p>与炼丹产出的物品<b>完全同构</b>：同一个 {@link #pillStack} 基础物品 +
+     * 同格式的 {@code §e品质：xxx} lore 行，所以玩家拿到手看不出是管理员发的。</p>
+     *
+     * @param key     丹药 id（Tr_dy01…）或中文名（灵蕴丹…）
+     * @param quality 品阶名；null/空/无法识别时回落到 {@link #DEFAULT_QUALITY}
+     * @param amount  数量（会被夹到该物品的最大堆叠）
+     * @return 物品堆；丹药 id 解析不到返回 null
+     */
+    public static ItemStack createPill(String key, String quality, int amount) {
+        if (key == null || key.isBlank()) return null;
+        Formula formula = null;
+        String id = resolvePillId(key);
+        if (id != null) {
+            for (Formula f : FORMULAS) {
+                if (f.pill().equalsIgnoreCase(id)) {
+                    formula = f;
+                    break;
+                }
+            }
+        }
+        if (formula == null) return null;
+
+        String q = resolveQuality(quality);
+        if (q == null) q = DEFAULT_QUALITY;
+
+        try {
+            ItemStack stack = pillStack(formula);
+            if (stack == null) return null;
+            ItemMeta meta = stack.getItemMeta();
+            if (meta != null) {
+                List<net.kyori.adventure.text.Component> lore = new ArrayList<>();
+                List<net.kyori.adventure.text.Component> existing = meta.lore();
+                if (existing != null) lore.addAll(existing);
+                lore.add(legacy("§e品质：" + q));
+                meta.lore(lore);
+                stack.setItemMeta(meta);
+            }
+            stack.setAmount(Math.max(1, Math.min(amount, stack.getMaxStackSize())));
+            return stack;
+        } catch (Throwable t) {
+            TT.log("[丹药] 构建丹药物品失败 " + key + ": " + t);
+            return null;
+        }
+    }
+
+    /** 默认品阶（炼丹能出的最高品）。 */
+    public static final String DEFAULT_QUALITY = "无暇";
+
+    /** 丹药品阶，由低到高。 */
+    private static final List<String> QUALITY_ORDER =
+            List.of("凡品", "？？", "珍品", "绝品", "无暇");
+
+    /** 全部品阶名（补全用）。 */
+    public static List<String> qualities() {
+        return QUALITY_ORDER;
+    }
+
+    /**
+     * 解析品阶名：只认「凡品 / ？？ / 珍品 / 绝品 / 无暇」。
+     *
+     * <p>刻意<b>不</b>接受数字 —— 命令行的第四位若是数字，那多半是玩家想写数量
+     * （{@code /tr give p danyao Tr_dy01 5}），让它当品阶会把「5 颗」变成「1 颗无暇」。</p>
+     *
+     * @return 规范化品阶名；无法识别返回 null
+     */
+    public static String resolveQuality(String key) {
+        if (key == null || key.isBlank()) return null;
+        String k = key.trim();
+        for (String q : QUALITY_ORDER) {
+            if (q.equals(k)) return q;
+        }
+        // 「?」「?」这类输入习惯上指的是「？？」
+        if ("?".equals(k) || "??".equals(k)) return "？？";
+        return null;
+    }
+
+    /** 品阶对应的熟练度点数；未知返回 0。 */
+    public static int qualityExp(String quality) {
+        String q = resolveQuality(quality);
+        return q == null ? 0 : QUALITY_EXP.getOrDefault(q, 0);
+    }
+
     private static String rankOf(int exp) {
         if (exp >= 2000) return "丹帝";
         if (exp >= 1200) return "丹尊";

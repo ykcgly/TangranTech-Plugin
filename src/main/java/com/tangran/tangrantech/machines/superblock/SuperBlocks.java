@@ -119,7 +119,7 @@ public final class SuperBlocks implements Listener {
     }
 
     /** 结构格相对核心的偏移（不可变，作 Map 键）。 */
-    record Off(int x, int y, int z) {}
+    public record Off(int x, int y, int z) {}
 
     // ==================================================================
     // 实例

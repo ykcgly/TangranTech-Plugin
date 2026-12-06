@@ -19,7 +19,7 @@ Tr_1:
   item:
     material_type: mc
     material: light_blue_stained_glass_pane
-    name: ''
+    name: ' '
   parent: TangranTech
   tier: 2
 Tr_czcl:
@@ -95,7 +95,7 @@ Tr_6:
   item:
     material_type: mc
     material: light_blue_stained_glass_pane
-    name: ''
+    name: ' '
   parent: TangranTech
   tier: 11
 Tr_czjjcl:
@@ -111,7 +111,7 @@ Tr_8:
   item:
     material_type: mc
     material: light_gray_stained_glass_pane
-    name: ''
+    name: ' '
   parent: TangranTech
   tier: 13
 Tr_czjjscjq:
@@ -145,7 +145,7 @@ Tr_12:
   item:
     material_type: mc
     material: light_gray_stained_glass_pane
-    name: ''
+    name: ' '
   parent: TangranTech
   tier: 17
 Tr_13:  
@@ -153,7 +153,7 @@ Tr_13:
   item:
     material_type: mc
     material: light_gray_stained_glass_pane
-    name: ''
+    name: ' '
   parent: TangranTech
   tier: 18
 Tr_14:  
@@ -161,7 +161,7 @@ Tr_14:
   item:
     material_type: mc
     material: light_gray_stained_glass_pane
-    name: ''
+    name: ' '
   parent: TangranTech
   tier: 19
 Tr_15:  
@@ -169,7 +169,7 @@ Tr_15:
   item:
     material_type: mc
     material: light_blue_stained_glass_pane
-    name: ''
+    name: ' '
   parent: TangranTech
   tier: 20
 Tr_czdj:  
@@ -185,7 +185,7 @@ Tr_17:
   item:
     material_type: mc
     material: light_gray_stained_glass_pane
-    name: ''
+    name: ' '
   parent: TangranTech
   tier: 22
 Tr_18:  
@@ -193,7 +193,7 @@ Tr_18:
   item:
     material_type: mc
     material: light_gray_stained_glass_pane
-    name: ''
+    name: ' '
   parent: TangranTech
   tier: 23
 Tr_19:  
@@ -201,7 +201,7 @@ Tr_19:
   item:
     material_type: mc
     material: light_gray_stained_glass_pane
-    name: ''
+    name: ' '
   parent: TangranTech
   tier: 24
 Tr_20:  
@@ -209,7 +209,7 @@ Tr_20:
   item:
     material_type: mc
     material: light_gray_stained_glass_pane
-    name: ''
+    name: ' '
   parent: TangranTech
   tier: 25
 Tr_21:  
@@ -217,7 +217,7 @@ Tr_21:
   item:
     material_type: mc
     material: light_gray_stained_glass_pane
-    name: ''
+    name: ' '
   parent: TangranTech
   tier: 26
 Tr_22:  
@@ -225,7 +225,7 @@ Tr_22:
   item:
     material_type: mc
     material: light_gray_stained_glass_pane
-    name: ''
+    name: ' '
   parent: TangranTech
   tier: 27
 Tr_shuoming:
@@ -241,7 +241,7 @@ Tr_24:
   item:
     material_type: mc
     material: light_blue_stained_glass_pane
-    name: ''
+    name: ' '
   parent: TangranTech
   tier: 29
 Tr_czzwx:  
@@ -257,7 +257,7 @@ Tr_26:
   item:
     material_type: mc
     material: light_gray_stained_glass_pane
-    name: ''
+    name: ' '
   parent: TangranTech
   tier: 31
 Tr_27:  
@@ -265,7 +265,7 @@ Tr_27:
   item:
     material_type: mc
     material: light_gray_stained_glass_pane
-    name: ''
+    name: ' '
   parent: TangranTech
   tier: 32
 Tr_28:  
@@ -273,7 +273,7 @@ Tr_28:
   item:
     material_type: mc
     material: light_gray_stained_glass_pane
-    name: ''
+    name: ' '
   parent: TangranTech
   tier: 33
 Tr_29:  
@@ -281,15 +281,15 @@ Tr_29:
   item:
     material_type: mc
     material: light_gray_stained_glass_pane
-    name: ''
+    name: ' '
   parent: TangranTech
   tier: 34
 Tr_30:  
   type: button
   item:
     material_type: mc
-    material: red_stained_glass_pane
-    name: '&f&l↓'
+    material: light_gray_stained_glass_pane
+    name: ' '
   parent: TangranTech
   tier: 35
 Tr_bdjq:  
@@ -329,7 +329,7 @@ Tr_35:
   item:
     material_type: mc
     material: light_gray_stained_glass_pane
-    name: ''
+    name: ' '
   parent: TangranTech
   tier: 40
 Tr_zzlzcl:  
@@ -369,7 +369,7 @@ Tr_39:
   item:
     material_type: mc
     material: light_gray_stained_glass_pane
-    name: ''
+    name: ' '
   parent: TangranTech
   tier: 44
 Tr_40:  
@@ -377,7 +377,7 @@ Tr_40:
   item:
     material_type: mc
     material: light_gray_stained_glass_pane
-    name: ''
+    name: ' '
   parent: TangranTech
   tier: 45
 Tr_41:  
@@ -385,7 +385,7 @@ Tr_41:
   item:
     material_type: mc
     material: light_gray_stained_glass_pane
-    name: ''
+    name: ' '
   parent: TangranTech
   tier: 46
 Tr_zzdj:  
@@ -401,7 +401,7 @@ Tr_43:
   item:
     material_type: mc
     material: light_gray_stained_glass_pane
-    name: ''
+    name: ' '
   parent: TangranTech
   tier: 48
 Tr_44:  
@@ -409,7 +409,7 @@ Tr_44:
   item:
     material_type: mc
     material: light_gray_stained_glass_pane
-    name: ''
+    name: ' '
   parent: TangranTech
   tier: 49
 Tr_jj:  
@@ -428,7 +428,7 @@ Tr_46:
   item:
     material_type: mc
     material: light_gray_stained_glass_pane
-    name: ''
+    name: ' '
   parent: TangranTech
   tier: 51
 Tr_zhuangbei:  
@@ -444,7 +444,7 @@ Tr_48:
   item:
     material_type: mc
     material: light_gray_stained_glass_pane
-    name: ''
+    name: ' '
   parent: TangranTech
   tier: 53
 Tr_49:  
@@ -452,7 +452,7 @@ Tr_49:
   item:
     material_type: mc
     material: light_gray_stained_glass_pane
-    name: ''
+    name: ' '
   parent: TangranTech
   tier: 54
 Tr_50:  
@@ -460,7 +460,7 @@ Tr_50:
   item:
     material_type: mc
     material: light_gray_stained_glass_pane
-    name: ''
+    name: ' '
   parent: TangranTech
   tier: 55
 Tr_fsdp:  
@@ -481,7 +481,7 @@ Tr_52:
   item:
     material_type: mc
     material: light_gray_stained_glass_pane
-    name: ''
+    name: ' '
   parent: TangranTech
   tier: 57
 Tr_53:  
@@ -489,7 +489,7 @@ Tr_53:
   item:
     material_type: mc
     material: light_gray_stained_glass_pane
-    name: ''
+    name: ' '
   parent: TangranTech
   tier: 58
 Tr_glywp:  
@@ -515,7 +515,7 @@ Tr_56:
   item:
     material_type: mc
     material: light_gray_stained_glass_pane
-    name: ''
+    name: ' '
   parent: TangranTech
   tier: 61
 Tr_57:  
@@ -523,7 +523,7 @@ Tr_57:
   item:
     material_type: mc
     material: light_gray_stained_glass_pane
-    name: ''
+    name: ' '
   parent: TangranTech
   tier: 62
 Tr_58:  
@@ -531,7 +531,7 @@ Tr_58:
   item:
     material_type: mc
     material: light_gray_stained_glass_pane
-    name: ''
+    name: ' '
   parent: TangranTech
   tier: 63
 Tr_59:  
@@ -539,7 +539,7 @@ Tr_59:
   item:
     material_type: mc
     material: light_gray_stained_glass_pane
-    name: ''
+    name: ' '
   parent: TangranTech
   tier: 64
 Tr_60:  
@@ -557,7 +557,7 @@ Tr_61:
   item:
     material_type: mc
     material: light_gray_stained_glass_pane
-    name: ''
+    name: ' '
   parent: TangranTech
   tier: 66
 Tr_62:  
@@ -565,7 +565,7 @@ Tr_62:
   item:
     material_type: mc
     material: light_gray_stained_glass_pane
-    name: ''
+    name: ' '
   parent: TangranTech
   tier: 67
 Tr_63:  
@@ -583,7 +583,7 @@ Tr_64:
   item:
     material_type: mc
     material: light_gray_stained_glass_pane
-    name: ''
+    name: ' '
   parent: TangranTech
   tier: 69
 Tr_65:  
@@ -601,7 +601,7 @@ Tr_66:
   item:
     material_type: mc
     material: light_gray_stained_glass_pane
-    name: ''
+    name: ' '
   parent: TangranTech
   tier: 71
 Tr_67:  
@@ -609,7 +609,326 @@ Tr_67:
   item:
     material_type: mc
     material: light_gray_stained_glass_pane
-    name: ''
+    name: ' '
   parent: TangranTech
   tier: 72
+#末章
+Tr_69:  
+  type: button
+  item:
+    material_type: mc
+    material: reinforced_deepslate
+    name: ' '
+  parent: TangranTech
+  tier: 73
+Tr_mzqc:  
+  type: sub
+  item:
+    material_type: mc
+    material: oak_boat
+    name: '{#e3f976}&l末{#dfe381}&l章{#dccd8b}&l·{#d8b696}&l启&r&x&d&4&a&0&a&0程'
+  parent: TangranTech
+  tier: 74
+Tr_tjcsm:  
+  type: sub
+  item:
+    material_type: mc
+    material: ender_pearl
+    name: '{#d4a0cd}&l糖{#c691d7}&l界{#b881e0}&l传{#aa72ea}&l送{#9c62f3}&l门&r'
+    lore: 
+      - '{#afb4d9}&l迷{#a9bcdb}&l失{#a3c3dd}&l者{#9ecbde}&l的{#98d2e0}&l归{#92dae2}&l途&r'
+  parent: Tr_mzqc
+  tier: 1
+Tr_csmjq:  
+  type: sub
+  item:
+    material_type: mc
+    material: redstone_lamp
+    name: '{#0e839a}&l机{#2aacc6}&l器&r'
+    lore: 
+      - '{#4eb797}&l新{#3dac9e}&l征{#2ba0a6}&l程{#1a95ad}&l?&r'
+  parent: Tr_tjcsm
+  tier: 1
+Tr_csmcl:  
+  type: sub
+  item:
+    material_type: mc
+    material: raw_iron
+    name: '{#99ebff}&l材{#d9d6ff}&l料&r'
+    lore: 
+      - '{#3abb83}&l纯{#44c894}&l天{#4ed6a6}&l然{#58e3b7}&l无{#62f1c9}&l污{#6cfeda}&l染&r'
+  parent: Tr_tjcsm
+  tier: 1
 
+Tr_70:  
+  type: button
+  item:
+    material_type: mc
+    material: light_gray_stained_glass_pane
+    name: ' '
+  parent: TangranTech
+  tier: 75
+Tr_71:  
+  type: button
+  item:
+    material_type: mc
+    material: light_gray_stained_glass_pane
+    name: ' '
+  parent: TangranTech
+  tier: 76
+Tr_72:  
+  type: button
+  item:
+    material_type: mc
+    material: light_gray_stained_glass_pane
+    name: ' '
+  parent: TangranTech
+  tier: 77
+Tr_73:  
+  type: button
+  item:
+    material_type: mc
+    material: light_gray_stained_glass_pane
+    name: ' '
+  parent: TangranTech
+  tier: 78
+Tr_74:  
+  type: button
+  item:
+    material_type: mc
+    material: light_gray_stained_glass_pane
+    name: ' '
+  parent: TangranTech
+  tier: 79
+Tr_75:  
+  type: button
+  item:
+    material_type: mc
+    material: light_gray_stained_glass_pane
+    name: ' '
+  parent: TangranTech
+  tier: 80
+Tr_76:  
+  type: button
+  item:
+    material_type: mc
+    material: reinforced_deepslate
+    name: ' '
+  parent: TangranTech
+  tier: 81
+Tr_77:  
+  type: button
+  item:
+    material_type: mc
+    material: reinforced_deepslate
+    name: ' '
+  parent: TangranTech
+  tier: 82
+Tr_78:  
+  type: button
+  item:
+    material_type: mc
+    material: light_gray_stained_glass_pane
+    name: ' '
+  parent: TangranTech
+  tier: 83
+Tr_79:  
+  type: button
+  item:
+    material_type: mc
+    material: light_gray_stained_glass_pane
+    name: ' '
+  parent: TangranTech
+  tier: 84
+Tr_80:  
+  type: button
+  item:
+    material_type: mc
+    material: light_gray_stained_glass_pane
+    name: ' '
+  parent: TangranTech
+  tier: 85
+Tr_81:  
+  type: button
+  item:
+    material_type: mc
+    material: light_gray_stained_glass_pane
+    name: ' '
+  parent: TangranTech
+  tier: 86
+Tr_82:  
+  type: button
+  item:
+    material_type: mc
+    material: light_gray_stained_glass_pane
+    name: ' '
+  parent: TangranTech
+  tier: 87
+Tr_83:  
+  type: button
+  item:
+    material_type: mc
+    material: light_gray_stained_glass_pane
+    name: ' '
+  parent: TangranTech
+  tier: 88
+Tr_84:  
+  type: button
+  item:
+    material_type: mc
+    material: light_gray_stained_glass_pane
+    name: ' '
+  parent: TangranTech
+  tier: 89
+Tr_85:  
+  type: button
+  item:
+    material_type: mc
+    material: reinforced_deepslate
+    name: ' '
+  parent: TangranTech
+  tier: 90
+Tr_86:  
+  type: button
+  item:
+    material_type: mc
+    material: reinforced_deepslate
+    name: ' '
+  parent: TangranTech
+  tier: 91
+Tr_87:  
+  type: button
+  item:
+    material_type: mc
+    material: light_gray_stained_glass_pane
+    name: ' '
+  parent: TangranTech
+  tier: 92
+Tr_88:  
+  type: button
+  item:
+    material_type: mc
+    material: light_gray_stained_glass_pane
+    name: ' '
+  parent: TangranTech
+  tier: 93
+Tr_89:  
+  type: button
+  item:
+    material_type: mc
+    material: light_gray_stained_glass_pane
+    name: ' '
+  parent: TangranTech
+  tier: 94
+Tr_90:  
+  type: button
+  item:
+    material_type: mc
+    material: light_gray_stained_glass_pane
+    name: ' '
+  parent: TangranTech
+  tier: 95
+Tr_91:  
+  type: button
+  item:
+    material_type: mc
+    material: light_gray_stained_glass_pane
+    name: ' '
+  parent: TangranTech
+  tier: 96
+Tr_92:  
+  type: button
+  item:
+    material_type: mc
+    material: light_gray_stained_glass_pane
+    name: ' '
+  parent: TangranTech
+  tier: 97
+Tr_93:  
+  type: button
+  item:
+    material_type: mc
+    material: light_gray_stained_glass_pane
+    name: ' '
+  parent: TangranTech
+  tier: 98
+Tr_94:  
+  type: button
+  item:
+    material_type: mc
+    material: reinforced_deepslate
+    name: ' '
+  parent: TangranTech
+  tier: 99
+Tr_95:  
+  type: button
+  item:
+    material_type: mc
+    material: reinforced_deepslate
+    name: ' '
+  parent: TangranTech
+  tier: 100
+Tr_96:  
+  type: button
+  item:
+    material_type: mc
+    material: light_gray_stained_glass_pane
+    name: ' '
+  parent: TangranTech
+  tier: 101
+Tr_97:  
+  type: button
+  item:
+    material_type: mc
+    material: light_gray_stained_glass_pane
+    name: ' '
+  parent: TangranTech
+  tier: 102
+Tr_98:  
+  type: button
+  item:
+    material_type: mc
+    material: light_gray_stained_glass_pane
+    name: ' '
+  parent: TangranTech
+  tier: 103
+Tr_99:  
+  type: button
+  item:
+    material_type: mc
+    material: light_gray_stained_glass_pane
+    name: ' '
+  parent: TangranTech
+  tier: 104
+Tr_100:  
+  type: button
+  item:
+    material_type: mc
+    material: light_gray_stained_glass_pane
+    name: ' '
+  parent: TangranTech
+  tier: 105
+Tr_101:  
+  type: button
+  item:
+    material_type: mc
+    material: light_gray_stained_glass_pane
+    name: ' '
+  parent: TangranTech
+  tier: 106
+Tr_102:  
+  type: button
+  item:
+    material_type: mc
+    material: light_gray_stained_glass_pane
+    name: ' '
+  parent: TangranTech
+  tier: 107
+Tr_103:  
+  type: button
+  item:
+    material_type: mc
+    material: reinforced_deepslate
+    name: ' '
+  parent: TangranTech
+  tier: 108
