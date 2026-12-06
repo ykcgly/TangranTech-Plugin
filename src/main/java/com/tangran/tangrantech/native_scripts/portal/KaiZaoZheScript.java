@@ -165,9 +165,7 @@ public final class KaiZaoZheScript implements NativeLifecycleScript {
             return true;
         }
 
-        // 整体成形：潜行右键不做事
-        if (player.isSneaking()) return true;
-
+        // 整体成形：打开探测器列表
         List<Block> probes = findProbes(block.getLocation(), player);
         Inventory inv = buildProbeList(player, block, probes);
 
