@@ -539,6 +539,10 @@ public final class LargeStructureCompilerScript implements NativeLifecycleScript
                 sb.append("  ").append(row[0]).append(":\n");
                 sb.append("    material_type: ").append(row[1]).append('\n');
                 sb.append("    material: ").append(row[2]).append('\n');
+                // 第 4 项是方块状态；没有状态（纯材质方块）就不写这一行
+                if (row.length > 3 && row[3] != null && !row[3].isBlank()) {
+                    sb.append("    block_data: \"").append(row[3]).append("\"\n");
+                }
             }
         }
         return sb.toString();
@@ -556,15 +560,28 @@ public final class LargeStructureCompilerScript implements NativeLifecycleScript
             // 没有粘液数据就是普通方块
         }
 
+        // 方块状态：楼梯朝向、漏斗方向、滴水石锥方向、栅栏连接、墙的连接…
+        // 有状态的方块（getAsString 带 [）才记录，铁块这类纯材质不写，yml 更干净
+        String blockData = null;
+        try {
+            String raw = block.getBlockData().getAsString();
+            if (raw != null && raw.indexOf('[') >= 0) {
+                blockData = raw;
+            }
+        } catch (Throwable ignored) {
+            // 取不到状态就只按材质
+        }
+
         String key;
         String type;
         String id;
         if (sfid != null && !sfid.isBlank()) {
-            key = "sf:" + sfid;
+            // 粘液方块：id 已经唯一，状态只作附加信息
+            key = "sf:" + sfid + "|" + (blockData == null ? "" : blockData);
             type = "slimefun";
             id = sfid;
         } else {
-            key = "mc:" + material.name();
+            key = "mc:" + material.name() + "|" + (blockData == null ? "" : blockData);
             type = "mc";
             id = material.name().toLowerCase(Locale.ROOT);
         }
@@ -574,7 +591,7 @@ public final class LargeStructureCompilerScript implements NativeLifecycleScript
 
         String token = "a" + (tokenOf.size() + 1);
         tokenOf.put(key, token);
-        mapping.add(new String[]{token, type, id});
+        mapping.add(new String[]{token, type, id, blockData});
         return token;
     }
 }
