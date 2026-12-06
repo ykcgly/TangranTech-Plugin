@@ -127,6 +127,10 @@ public class SuperMbSatellite extends SlimefunItem implements InventoryBlock, En
             var clicked = event.getClickedBlock();
             if (clicked.isEmpty()) return;
             Block b = clicked.get();
+            // 存储类卫星（配了 output 槽，比如收集装置）始终允许打开容器：
+            // 玩家随时要能存取东西，不能因为结构差一格就把 54 格箱子锁死
+            if (outputSlots.length > 0) return;
+
             if (isFormed(b)) return;          // 成形了 → 交给 Slimefun 正常打开界面
 
             // 未成形：彻底拦掉这次交互。
