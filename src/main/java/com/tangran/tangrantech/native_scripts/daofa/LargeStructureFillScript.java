@@ -2,6 +2,9 @@ package com.tangran.tangrantech.native_scripts.daofa;
 
 import com.tangran.tangrantech.TT;
 import com.tangran.tangrantech.machines.TTSuperMultiBlockMachine;
+import com.tangran.tangrantech.machines.superblock.SuperStructure;
+import com.tangran.tangrantech.machines.supermb.SuperMbCore;
+import com.tangran.tangrantech.machines.supermb.SuperMbSatellite;
 import com.tangran.tangrantech.native_scripts.NativeLifecycleScript;
 import com.tangran.tangrantech.util.ZhNames;
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
@@ -102,7 +105,19 @@ public final class LargeStructureFillScript implements NativeLifecycleScript {
                 return Boolean.TRUE;
             }
 
-            // ② RSC 系超多方块（星眠 / 口木 / HippoTech / 冷殇 …）——全反射适配，
+            // ② 糖然科技的大型合成结构（super_mb_machine）：核心与卫星都支持
+            if (sf instanceof SuperMbCore smbCore) {
+                try { event.setCancelled(true); } catch (Throwable ignored) { }
+                fillSmb(player, smbCore.getStructureModel(), block);
+                return Boolean.TRUE;
+            }
+            if (sf instanceof SuperMbSatellite smbSat) {
+                try { event.setCancelled(true); } catch (Throwable ignored) { }
+                fillSmb(player, smbSat.getStructureModel(), block);
+                return Boolean.TRUE;
+            }
+
+            // ③ RSC 系超多方块（星眠 / 口木 / HippoTech / 冷殇 …）——全反射适配，
             //    糖然科技不 import 任何 RSC 类，没装 RSC 的服上静默跳过
             Object smb = rscSuperMultiBlock(block);
             if (smb == null) return Boolean.FALSE;
@@ -123,6 +138,159 @@ public final class LargeStructureFillScript implements NativeLifecycleScript {
                 // 忽略
             }
             return Boolean.FALSE;
+        }
+    }
+
+    // ==================================================================
+    // 大型合成结构（super_mb_machine）
+    // ==================================================================
+
+    /**
+     * 填充一台「大型合成结构」（核心或卫星）。
+     *
+     * <p>与超多方块那套共用同一套判定规则（{@link SuperStructure}），区别只在
+     * Cell 的类型：这里用 {@code SuperStructure.Cell(location, wantMaterial, expectSfId, ok)}。</p>
+     *
+     * <p>放置顺序与超多方块一致：<b>先 {@code setType} 摆方块，再 {@code BlockStorage.store}
+     * 写粘液数据</b>。反过来写 PDC 时方块还不存在，数据会丢。</p>
+     */
+    private static void fillSmb(Player player, SuperStructure model, Block core) {
+        if (model == null || model.isEmpty()) {
+            player.sendMessage(PREFIX + "这台结构没有配置 structure 段，无法填充");
+            return;
+        }
+
+        var dir = SuperStructure.dirOf(core.getLocation());
+        List<SuperStructure.Cell> cells = model.scanCells(core.getLocation(), dir);
+
+        List<SuperStructure.Cell> missing = new ArrayList<>();
+        for (SuperStructure.Cell c : cells) {
+            if (!c.ok()) missing.add(c);
+        }
+
+        if (missing.isEmpty()) {
+            player.sendMessage(PREFIX + "这台结构已经是完整的，无需填充");
+            return;
+        }
+
+        // 统计材料需求 + 展示名
+        Map<String, Integer> needed = new LinkedHashMap<>();
+        Map<String, String> display = new LinkedHashMap<>();
+        for (SuperStructure.Cell c : missing) {
+            String key = smbKeyOf(c);
+            needed.merge(key, 1, Integer::sum);
+            display.putIfAbsent(key, smbDisplayName(c));
+        }
+
+        // 权限检查放在收材料之前：没权限就一点都不该动
+        for (SuperStructure.Cell c : missing) {
+            Location probeLoc = pickPermissionProbe(c.location());
+            if (probeLoc == null) continue;
+            if (hasBuildPermission(player, probeLoc.getBlock())) continue;
+            player.sendMessage("§c" + PREFIX + "你没有权限修改这里的方块！");
+            return;
+        }
+
+        boolean creative = false;
+        try {
+            creative = player.getGameMode() == GameMode.CREATIVE;
+        } catch (Throwable ignored) {
+            // 取不到模式按生存处理
+        }
+
+        if (!creative) {
+            List<String> miss = new ArrayList<>();
+            for (Map.Entry<String, Integer> e : needed.entrySet()) {
+                int have = countNeed(player, e.getKey());
+                if (have < e.getValue()) {
+                    miss.add(display.getOrDefault(e.getKey(), e.getKey())
+                            + " x" + (e.getValue() - have));
+                }
+            }
+            if (!miss.isEmpty()) {
+                player.sendMessage(PREFIX + "§c材料不足，还缺：");
+                for (String m : miss) player.sendMessage("§7  - " + m);
+                return;
+            }
+            // 扣材料
+            for (Map.Entry<String, Integer> e : needed.entrySet()) {
+                takeNeed(player, e.getKey(), e.getValue());
+            }
+        }
+
+        int placed = 0;
+        for (SuperStructure.Cell c : missing) {
+            if (placeSmbCell(c)) placed++;
+        }
+        player.sendMessage(creative
+                ? "§a" + PREFIX + "搭建完成（创造模式 · 一键填充）"
+                : "§a" + PREFIX + "搭建完成，补齐 " + placed + " 格");
+    }
+
+    /** 缺失格的键：粘液物品按 id，原版按材质名。 */
+    private static String smbKeyOf(SuperStructure.Cell c) {
+        String id = c.expectSfId();
+        if (id != null && !id.isBlank()) return KEY_SF + id.toLowerCase(Locale.ROOT);
+        Material m = c.wantMaterial();
+        return KEY_MC + (m == null ? "AIR" : m.name());
+    }
+
+    /** 缺失格的展示名。 */
+    private static String smbDisplayName(SuperStructure.Cell c) {
+        String id = c.expectSfId();
+        if (id != null && !id.isBlank()) {
+            try {
+                SlimefunItem sf = SlimefunItem.getById(id.toUpperCase(Locale.ROOT));
+                if (sf != null && sf.getItem() != null && sf.getItem().hasItemMeta()
+                        && sf.getItem().getItemMeta() != null
+                        && sf.getItem().getItemMeta().hasDisplayName()) {
+                    return sf.getItem().getItemMeta().getDisplayName();
+                }
+            } catch (Throwable ignored) {
+                // 退到 id
+            }
+            return id;
+        }
+        Material m = c.wantMaterial();
+        if (m == null) return "未知方块";
+        try {
+            String zh = ZhNames.of(m);
+            if (zh != null && !zh.isBlank()) return zh;
+        } catch (Throwable ignored) {
+            // 退到材质名
+        }
+        return m.name();
+    }
+
+    /** 摆一格：先 setType，再写粘液数据。 */
+    private static boolean placeSmbCell(SuperStructure.Cell c) {
+        try {
+            Block block = c.location().getBlock();
+            Material want = c.wantMaterial();
+            boolean changed = false;
+
+            if (want != null && want.isBlock() && block.getType() != want) {
+                block.setType(want, false);
+                changed = true;
+            }
+
+            String id = c.expectSfId();
+            if (id != null && !id.isBlank()) {
+                String existing = null;
+                try {
+                    existing = BlockStorage.checkID(block);
+                } catch (Throwable ignored) {
+                    // 视为无数据
+                }
+                if (existing == null || !existing.equalsIgnoreCase(id)) {
+                    BlockStorage.store(block, id.toUpperCase(Locale.ROOT));
+                    changed = true;
+                }
+            }
+            return changed;
+        } catch (Throwable t) {
+            TT.log("大型结构填充失败 " + c.location() + ": " + t);
+            return false;
         }
     }
 

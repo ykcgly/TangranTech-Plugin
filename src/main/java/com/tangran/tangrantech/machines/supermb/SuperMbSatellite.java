@@ -156,6 +156,15 @@ public class SuperMbSatellite extends SlimefunItem implements InventoryBlock, En
         return recipes;
     }
 
+    /**
+     * 结构模型（供「大型结构填充棒」统计缺失格并补齐）。
+     *
+     * <p>返回 {@code null} 表示这台机器没配 {@code structure} 段。</p>
+     */
+    public SuperStructure getStructureModel() {
+        return structureModel;
+    }
+
     /** 该方块上的这台卫星，结构是否完整成形（没配 structure 视为不校验）。 */
     public boolean isFormed(Block core) {
         if (structureModel == null || structureModel.isEmpty()) return true;

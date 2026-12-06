@@ -319,6 +319,15 @@ public class SuperMbCore extends SlimefunItem implements InventoryBlock, EnergyN
      *
      * @return 结构是否完整（没配 structure 视为完整）
      */
+    /**
+     * 结构模型（供「大型结构填充棒」统计缺失格并补齐）。
+     *
+     * <p>返回 {@code null} 表示这台机器没配 {@code structure} 段。</p>
+     */
+    public SuperStructure getStructureModel() {
+        return structureModel;
+    }
+
     public boolean checkStructureOnly(Block block) {
         boolean formed = structureModel == null || structureModel.isEmpty()
                 || structureModel.isFormed(block.getLocation(),
