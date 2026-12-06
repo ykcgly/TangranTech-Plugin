@@ -486,4 +486,34 @@ public final class StressSystem {
     public static void cleanup(Block core) {
         clearBar(core);
     }
+
+    /**
+     * 清理某个位置附近所有开凿者的进度条。
+     *
+     * <p>卫星（钟/书架）被拆或散架时，主体那边不知道 —— 用这个方法把半径内的
+     * 进度条一并收掉，避免「机器坏了进度条还飘在钟上」。</p>
+     */
+    public static void cleanupNear(Location center, int radius) {
+        if (center == null || center.getWorld() == null) return;
+        String world = center.getWorld().getName();
+        int r2 = radius * radius;
+        for (String k : new ArrayList<>(BARS.keySet())) {
+            String[] parts = k.split(":");
+            if (parts.length != 4 || !parts[0].equals(world)) continue;
+            try {
+                int x = Integer.parseInt(parts[1]);
+                int y = Integer.parseInt(parts[2]);
+                int z = Integer.parseInt(parts[3]);
+                int dx = x - center.getBlockX();
+                int dy = y - center.getBlockY();
+                int dz = z - center.getBlockZ();
+                if (dx * dx + dy * dy + dz * dz <= r2) {
+                    TextDisplay td = BARS.remove(k);
+                    if (td != null && td.isValid()) td.remove();
+                }
+            } catch (NumberFormatException ignored) {
+                // 键格式不对，跳过
+            }
+        }
+    }
 }

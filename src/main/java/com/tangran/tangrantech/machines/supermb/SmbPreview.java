@@ -144,7 +144,9 @@ public final class SmbPreview {
 
             // 半透明方块
             try {
-                BlockDisplay d = world.spawn(loc.clone().add(0.5, 0, 0.5), BlockDisplay.class, e -> {
+                // BlockDisplay 的方块模型原点就在实体坐标上（整数格角），
+                // 再 +0.5 会让整块偏半格 —— 与 SuperBlocks 的投影保持一致
+                BlockDisplay d = world.spawn(loc.clone(), BlockDisplay.class, e -> {
                     e.setBlock(finalMat.createBlockData());
                     e.setViewRange(0.6f);
                     e.setPersistent(false);

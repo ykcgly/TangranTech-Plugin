@@ -275,8 +275,19 @@ Tr_rz24:
     name: "{#b1f03d}&l日志&f&l24"
     lore: 
       - "&f&l2026.12.5更新"
+      - "&d&l时隔2月，糖然大王又来拉史了"
       - "&d&l加入大型结构编译器"
-      - "&d&l加入快捷指令，详情输入&f&l/tr help"
+      - "&d&l加入快捷指令，详情输入&f&l/tr help"     
+    material: name_tag
+  recipe_type: NULL
+Tr_rz25:
+  lateInit: false
+  item_group: Tr_rz
+  item:
+    name: "{#b1f03d}&l日志&f&l25"
+    lore: 
+      - "&f&l2026.12.6更新"
+      - "&d&l加入末章传送门分支，内含新机器与新材料"
     material: name_tag
   recipe_type: NULL
 Tr_sugar:

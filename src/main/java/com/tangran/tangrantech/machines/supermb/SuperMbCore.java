@@ -67,6 +67,9 @@ public class SuperMbCore extends SlimefunItem implements InventoryBlock, EnergyN
     /** 上次同步配方名的时间（限频用，内存即可）。 */
     private long lastRecipeSync = 0L;
 
+    /** 上次提示「可用 Shift 关投影」的时间。 */
+    private long lastCloseHint = 0L;
+
     private final int[] inputSlots;
     private final int[] outputSlots;
     /**
@@ -339,16 +342,67 @@ public class SuperMbCore extends SlimefunItem implements InventoryBlock, EnergyN
     }
 
     public boolean checkStructureOnly(Block block) {
-        boolean formed = structureModel == null || structureModel.isEmpty()
+        boolean selfFormed = structureModel == null || structureModel.isEmpty()
                 || structureModel.isFormed(block.getLocation(),
                         SuperStructure.dirOf(block.getLocation()));
-        if (formed) {
+        boolean satsFormed = satellitesFormed(block);
+
+        if (selfFormed && satsFormed) {
             SmbPreview.cleanup(block);
         } else {
-            // 主体投影要连卫星一起画：否则玩家摆完主体还是不知道卫星该放哪、长什么样
-            SmbPreview.show(block, structureModel, satellitePieces(block));
+            // 主体成形后只画卫星部分，让玩家继续把卫星补完；
+            // 主体没成形就主体 + 卫星一起画
+            SmbPreview.show(block, selfFormed ? null : structureModel, satellitePieces(block));
+            if (selfFormed) {
+                hintClosePreview(block);
+            }
         }
-        return formed;
+
+        // 只要整体有任何一格不对，糖力进度条就该消失（钟上那行字属于机器状态）
+        if (!selfFormed || !satsFormed) {
+            try {
+                com.tangran.tangrantech.native_scripts.portal.StressSystem.cleanup(block);
+            } catch (Throwable ignored) {
+                // 脚本层没加载
+            }
+        }
+        return selfFormed && satsFormed;
+    }
+
+    /** 主体已成形、卫星还没齐 → 提示玩家可以用 Shift+右键关掉剩余投影。 */
+    private void hintClosePreview(Block block) {
+        long now = System.currentTimeMillis();
+        if (now - lastCloseHint < 30000L) return;      // 30 秒最多提示一次
+        lastCloseHint = now;
+        try {
+            for (org.bukkit.entity.Player p : block.getWorld()
+                    .getNearbyPlayers(block.getLocation().add(0.5, 0.5, 0.5), 12.0)) {
+                p.sendMessage("§7主体已搭好，剩余投影是卫星结构。"
+                        + "§eShift+右键§7核心可关闭投影。");
+            }
+        } catch (Throwable ignored) {
+            // 拿不到玩家就算了
+        }
+    }
+
+    /** 所有 satellite_slots 里点名的卫星是否都成形。 */
+    private boolean satellitesFormed(Block core) {
+        if (slots.isEmpty()) return true;
+        var dir = SuperStructure.dirOf(core.getLocation());
+        for (SuperMbSlot slot : slots.values()) {
+            Location satLoc = slot.resolve(core.getLocation(), dir);
+            if (satLoc == null || satLoc.getWorld() == null) return false;
+            try {
+                Block b = satLoc.getBlock();
+                SuperMbSatellite sat = SuperMbRegistry.satelliteAt(satLoc);
+                if (sat == null) return false;
+                if (!sat.getId().equalsIgnoreCase(slot.satelliteId())) return false;
+                if (!sat.isFormed(b)) return false;
+            } catch (Throwable ignored) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**
@@ -392,25 +446,11 @@ public class SuperMbCore extends SlimefunItem implements InventoryBlock, EnergyN
      * @return 是否成功产出
      */
     private boolean craftOnce(Block block, BlockMenu menu, org.bukkit.entity.Player player) {
-        // 1) 结构判定
-        if (structureModel != null && !structureModel.isEmpty()
-                && !structureModel.isFormed(block.getLocation(),
-                        SuperStructure.dirOf(block.getLocation()))) {
-            // 结构被拆散了，糖力进度条也该消失（不然会一直飘在那里）
-            try {
-                com.tangran.tangrantech.native_scripts.portal.StressSystem.cleanup(block);
-            } catch (Throwable ignored) {
-                // 脚本层没加载
-            }
-            // 未成形：给玩家看「该摆什么」的投影（限频，见 SmbPreview）
-            if (player == null) {
-                SmbPreview.show(block, structureModel);
-            }
+        // 1) 结构判定（自身 + 卫星一起看）
+        if (!checkStructureOnly(block)) {
             if (player != null) player.sendMessage("§c结构不完整，无法启动。");
             return false;
         }
-        // 成形了 → 撤掉摆放投影
-        SmbPreview.cleanup(block);
 
         if (recipes.isEmpty()) {
             if (player != null) player.sendMessage("§c这台结构没有配置任何配方。");

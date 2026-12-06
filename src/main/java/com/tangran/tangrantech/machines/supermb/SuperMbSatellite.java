@@ -97,6 +97,13 @@ public class SuperMbSatellite extends SlimefunItem implements InventoryBlock, En
                         boolean formed = SuperMbSatellite.this.isFormed(block);
                         if (!formed) {
                             SmbPreview.show(block, structureModel);
+                            // 卫星坏了 → 整机不完整 → 主体那边的糖力进度条要清掉
+                            try {
+                                com.tangran.tangrantech.native_scripts.portal
+                                        .StressSystem.cleanupNear(block.getLocation(), 24);
+                            } catch (Throwable ignored) {
+                                // 脚本层没加载
+                            }
                             return;
                         }
                         SmbPreview.cleanup(block);
@@ -114,6 +121,20 @@ public class SuperMbSatellite extends SlimefunItem implements InventoryBlock, En
                 }
             });
         }
+
+        // 结构没搭好 → 右键不打开界面（与 supermultiblockmachine 一致）
+        addItemHandler((io.github.thebusybiscuit.slimefun4.core.handlers.BlockUseHandler) event -> {
+            var clicked = event.getClickedBlock();
+            if (clicked.isEmpty()) return;
+            Block b = clicked.get();
+            if (isFormed(b)) return;
+            event.cancel();
+            try {
+                event.getPlayer().sendMessage("§c结构不完整，先按半透明投影补齐方块。");
+            } catch (Throwable ignored) {
+                // 拿不到玩家就算了
+            }
+        });
 
         addItemHandler(new BlockBreakHandler(false, false) {
             @Override
