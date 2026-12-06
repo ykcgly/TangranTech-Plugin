@@ -266,13 +266,7 @@ public class TTSuperMultiBlockMachine extends TTRecipeMachine {
                 || key.equals("locked")
                 || key.equals("in_wall")
                 || key.startsWith("slot_")
-                || key.endsWith("_occupied")
-                // 墙 / 栅栏 / 玻璃板 / 红石线的四向连接：
-                // 完全由「相邻有没有方块」决定，玩家在结构外围随手放个方块就会变，
-                // 拿它判定会天天误判
-                || key.equals("east") || key.equals("west")
-                || key.equals("north") || key.equals("south")
-                || key.equals("up") || key.equals("down");
+                || key.endsWith("_occupied");
     }
 
     /** 剔除动态状态，只留「形状 / 朝向」这类静态属性。 */

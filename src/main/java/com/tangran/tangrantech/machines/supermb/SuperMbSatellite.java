@@ -127,11 +127,23 @@ public class SuperMbSatellite extends SlimefunItem implements InventoryBlock, En
             var clicked = event.getClickedBlock();
             if (clicked.isEmpty()) return;
             Block b = clicked.get();
-            // 存储类卫星（配了 output 槽，比如收集装置）始终允许打开容器：
-            // 玩家随时要能存取东西，不能因为结构差一格就把 54 格箱子锁死
-            if (outputSlots.length > 0) return;
 
-            if (isFormed(b)) return;          // 成形了 → 交给 Slimefun 正常打开界面
+            // 成形 → 自己打开 BlockMenu。
+            // 不能指望 Slimefun 的「右键自动开店」：那套只对 ScriptMachineItem 之类
+            // 自带监听器的机器生效，普通 InventoryBlock 的卫星没人替它开，玩家点了没反应。
+            if (isFormed(b)) {
+                BlockMenu menu = BlockStorage.getInventory(b);
+                if (menu != null) {
+                    event.cancel();
+                    try {
+                        event.setUseBlock(org.bukkit.event.Event.Result.DENY);
+                    } catch (Throwable ignored) {
+                        // 个别版本不支持
+                    }
+                    menu.open(event.getPlayer());
+                }
+                return;
+            }
 
             // 未成形：彻底拦掉这次交互。
             // 只 cancel() 不够 —— Slimefun 的 InventoryBlock 会另开一条链路把菜单打开，
