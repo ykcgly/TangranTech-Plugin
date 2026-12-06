@@ -1,27 +1,18 @@
 # ==================================================================
 #  大型合成结构（super_mb_machine.yml）
 #
-#  ── role ──────────────────────────────────────────────────────────
-#  role: core       核心 —— 主体，判定自身形状、汇总材料、产出
-#  role: satellite  卫星 —— 独立的多方块结构，本身也是可放置的机器
-#
 #  ── 开凿者三件套 ─────────────────────────────────────────────────
-#  开凿者由三台独立结构拼成，各自有自己的 core 方块：
+#     TR_KZZSJ（收集）      TR_KZZYL（应力）       TR_KZZ（主体）
+#     core = 雕纹书架       core = 钟             core = 发射器
+#     x769-771             x772-774             x775-780
 #
-#     TR_KZZSJ（收集）        TR_KZZYL（应力）         TR_KZZ（主体）
-#     core = 雕纹书架      core = 钟            core = 发射器
-#     x769-771            x772-774            x775-780
-#
-#  三者的相对位置由主体 TR_KZZ 的 satellite_slots 声明：
-#     stress    → 钟在主体核心西边 4 格        offset [-4, 0, 0]
-#     collector → 书架在主体核心西 9 格、下 3 格  offset [-9, -3, 0]
-#
-#  ── 糖力（sN = sugar Newton）────────────────────────────────────
-#  右键应力的**拉杆**积累糖力，满 40 sN 采一次，产物进收集的**雕纹书架**。
+#  三者相对位置由主体 TR_KZZ 的 satellite_slots 声明。
+#  所有 mapping 都带 block_data（楼梯朝向 / 半砖上下 / 墙连接 / 按钮朝向…），
+#  结构转方向时判定、填充、投影都会按 Dir 自动旋转。
 # ==================================================================
 
 # ==================================================================
-#  开凿者主体（core = 发射器）
+#  开凿者主体（core = 发射器 / 粘液 id TR_KZZ）
 #  6 宽 × 6 高 × 3 深
 # ==================================================================
 TR_KZZ:
@@ -42,53 +33,83 @@ TR_KZZ:
 
   structure:
   - - __ __ __ __ __ __
-    - __ __ a1 a1 a1 a1
+    - __ __ a1 a2 a2 a3
     - __ __ __ __ __ __
   - - __ __ __ __ __ __
-    - __ __ a2 a3 __ a1
+    - __ __ a4 a5 __ a6
     - __ __ __ __ __ __
   - - __ __ __ __ __ __
-    - __ a4 a1 a5 __ a1
+    - __ a7 a8 a9 __ a6
     - __ __ __ __ __ __
   - - __ __ __ __ __ __
-    - a4 a6 a6 a7 __ a7
+    - a7 a10 a10 a11 __ a11
     - __ __ __ __ __ __
   - - __ __ __ __ __ __
-    - a4 a7 a7 a3 __ a8
+    - a7 a11 a11 a12 __ a13
     - __ __ __ __ __ __
-  - - __ a9 a9 __ __ __
-    - __ a4 a4 __ __ __
-    - __ a9 a9 __ __ __
+  - - __ a14 a14 __ __ __
+    - __ a7 a7 __ __ __
+    - __ a15 a15 __ __ __
 
   mapping:
     a1:
       material_type: mc
       material: deepslate_tile_wall
+      block_data: "minecraft:deepslate_tile_wall[east=low,north=none,south=none,up=true,waterlogged=false,west=none]"
     a2:
       material_type: mc
-      material: calcite
+      material: deepslate_tile_wall
+      block_data: "minecraft:deepslate_tile_wall[east=low,north=none,south=none,up=false,waterlogged=false,west=low]"
     a3:
       material_type: mc
-      material: deepslate_tile_slab
+      material: deepslate_tile_wall
+      block_data: "minecraft:deepslate_tile_wall[east=none,north=none,south=none,up=true,waterlogged=false,west=low]"
     a4:
       material_type: mc
-      material: iron_block
+      material: calcite
     a5:
-      material_type: slimefun
-      material: TR_KZZ      # ← 核心方块就是这台机器本身
-      core: true            # ← 判定原点：layer 2 / 行 1 / 列 3
+      material_type: mc
+      material: deepslate_tile_slab
+      block_data: "minecraft:deepslate_tile_slab[type=bottom,waterlogged=false]"
     a6:
       material_type: mc
-      material: iron_bars
+      material: deepslate_tile_wall
+      block_data: "minecraft:deepslate_tile_wall[east=none,north=none,south=none,up=true,waterlogged=false,west=none]"
     a7:
       material_type: mc
-      material: deepslate_tiles
+      material: iron_block
     a8:
       material_type: mc
-      material: pointed_dripstone
+      material: deepslate_tile_wall
+      block_data: "minecraft:deepslate_tile_wall[east=tall,north=none,south=none,up=false,waterlogged=false,west=tall]"
     a9:
+      material_type: slimefun
+      material: TR_KZZ
+      block_data: "minecraft:dispenser[facing=east,triggered=false]"
+      core: true            # ← 判定原点：layer 2 / 行 1 / 列 3
+    a10:
+      material_type: mc
+      material: iron_bars
+      block_data: "minecraft:iron_bars[east=true,north=false,south=false,waterlogged=false,west=true]"
+    a11:
+      material_type: mc
+      material: deepslate_tiles
+    a12:
+      material_type: mc
+      material: deepslate_tile_slab
+      block_data: "minecraft:deepslate_tile_slab[type=top,waterlogged=false]"
+    a13:
+      material_type: mc
+      material: pointed_dripstone
+      block_data: "minecraft:pointed_dripstone[thickness=tip,vertical_direction=down,waterlogged=false]"
+    a14:
       material_type: mc
       material: polished_blackstone_button
+      block_data: "minecraft:polished_blackstone_button[face=wall,facing=north,powered=false]"
+    a15:
+      material_type: mc
+      material: polished_blackstone_button
+      block_data: "minecraft:polished_blackstone_button[face=wall,facing=south,powered=false]"
 
   # 两台卫星的固定相对位置（基准朝向 NORTH，随核心朝向旋转）
   satellite_slots:
@@ -108,8 +129,8 @@ TR_KZZ:
   output: [16]
 
 # ==================================================================
-#  应力装置（卫星，core = 钟）
-#  3 宽 × 4 高 × 3 深；右键拉杆 sa1 提供糖力
+#  应力装置（卫星，core = 钟 / 粘液 id TR_KZZYL）
+#  3 宽 × 4 高 × 3 深；右键拉杆提供糖力
 # ==================================================================
 TR_KZZYL:
   role: satellite
@@ -135,32 +156,52 @@ TR_KZZYL:
     - a4 a4 a4
     - a3 a3 a3
   - - __ __ __
-    - a5 __ a5
+    - a5 __ a6
     - __ __ __
   - - __ __ __
-    - a5 a3 a5
+    - a7 a8 a9
     - __ __ __
 
   mapping:
     a1:
       material_type: mc
       material: lever
+      block_data: "minecraft:lever[face=floor,facing=east,powered=false]"
     a2:
       material_type: slimefun
-      material: TR_KZZYL       # ← 核心方块就是这台应力装置本身
+      material: TR_KZZYL
+      block_data: "minecraft:bell[attachment=floor,facing=east,powered=false]"
       core: true            # ← 判定原点：layer 0 / 行 1 / 列 2
     a3:
       material_type: mc
       material: deepslate_tile_slab
+      block_data: "minecraft:deepslate_tile_slab[type=top,waterlogged=false]"
     a4:
       material_type: mc
       material: deepslate_tiles
     a5:
       material_type: mc
       material: deepslate_tile_stairs
+      block_data: "minecraft:deepslate_tile_stairs[facing=west,half=top,shape=straight,waterlogged=false]"
+    a6:
+      material_type: mc
+      material: deepslate_tile_stairs
+      block_data: "minecraft:deepslate_tile_stairs[facing=east,half=top,shape=straight,waterlogged=false]"
+    a7:
+      material_type: mc
+      material: deepslate_tile_stairs
+      block_data: "minecraft:deepslate_tile_stairs[facing=west,half=bottom,shape=straight,waterlogged=false]"
+    a8:
+      material_type: mc
+      material: deepslate_tile_slab
+      block_data: "minecraft:deepslate_tile_slab[type=bottom,waterlogged=false]"
+    a9:
+      material_type: mc
+      material: deepslate_tile_stairs
+      block_data: "minecraft:deepslate_tile_stairs[facing=east,half=bottom,shape=straight,waterlogged=false]"
 
 # ==================================================================
-#  收集装置（卫星，core = 雕纹书架）
+#  收集装置（卫星，core = 雕纹书架 / 粘液 id TR_KZZSJ）
 #  3 宽 × 3 高 × 3 深；产物直接进雕纹书架
 # ==================================================================
 TR_KZZSJ:
@@ -176,27 +217,38 @@ TR_KZZSJ:
       - '&8雕纹书架会直接塞入物品'
   recipe_type: NULL
   input: []
-  output: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53]
+  # 全 54 格都是输出槽：打开就是标准 54 格箱子，
+  # 粘液货运 / Networks / AE 都能把它当容器输入输出
+  output: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+           24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45,
+           46, 47, 48, 49, 50, 51, 52, 53]
 
   structure:
   - - __ __ __
     - __ __ a1
     - __ __ __
   - - __ __ __
-    - __ __ a1
+    - __ __ a2
     - __ __ __
   - - __ __ __
-    - a2 a3 a3
+    - a3 a4 a4
     - __ __ __
 
   mapping:
     a1:
       material_type: mc
       material: deepslate_tile_wall
+      block_data: "minecraft:deepslate_tile_wall[east=low,north=none,south=none,up=true,waterlogged=false,west=none]"
     a2:
-      material_type: slimefun
-      material: TR_KZZSJ       # ← 核心方块就是这台收集装置本身
-      core: true            # ← 判定原点：layer 2 / 行 1 / 列 0
+      material_type: mc
+      material: deepslate_tile_wall
+      block_data: "minecraft:deepslate_tile_wall[east=tall,north=none,south=none,up=true,waterlogged=false,west=none]"
     a3:
+      material_type: slimefun
+      material: TR_KZZSJ
+      block_data: "minecraft:chiseled_bookshelf[facing=north]"
+      core: true            # ← 判定原点：layer 2 / 行 1 / 列 0
+    a4:
       material_type: mc
       material: hopper
+      block_data: "minecraft:hopper[enabled=true,facing=west]"

@@ -230,8 +230,10 @@ public class TTSuperMultiBlockMachine extends TTRecipeMachine {
             try {
                 String rotated = rotateBlockData(wantData, dir);
                 String gotData = actual.getBlockData().getAsString();
-                // 忽略命名空间前缀差异（1.13+ 统一是 minecraft:，但老 yml 可能没写）
-                return normalizeData(gotData).equals(normalizeData(rotated));
+                // 忽略命名空间前缀差异（1.13+ 统一是 minecraft:，但老 yml 可能没写）；
+                // 再剔除 powered / triggered / slot_N_occupied 这类运行时状态
+                return normalizeData(stripDynamic(gotData))
+                        .equals(normalizeData(stripDynamic(rotated)));
             } catch (Throwable ignored) {
                 return false;
             }
@@ -247,6 +249,47 @@ public class TTSuperMultiBlockMachine extends TTRecipeMachine {
     public static String rotateBlockDataFor(String blockData,
                                             com.tangran.tangrantech.machines.superblock.SuperBlocks.Dir dir) {
         return rotateBlockData(blockData, dir);
+    }
+
+    /**
+     * 运行时状态（不是结构形状），比对时一律忽略。
+     *
+     * <p>这些状态会随玩家操作实时变化：按钮被按一下 {@code powered} 就变 true、
+     * 雕纹书架塞了物品 {@code slot_N_occupied} 就变 true、漏斗没红石时
+     * {@code enabled} 是 true…… 拿它们判定会让「明明摆对了」的结构判失败。</p>
+     */
+    private static boolean isDynamicState(String key) {
+        return key.equals("powered")
+                || key.equals("triggered")
+                || key.equals("enabled")
+                || key.equals("extended")
+                || key.equals("locked")
+                || key.equals("in_wall")
+                || key.startsWith("slot_")
+                || key.endsWith("_occupied");
+    }
+
+    /** 剔除动态状态，只留「形状 / 朝向」这类静态属性。 */
+    private static String stripDynamic(String blockData) {
+        if (blockData == null) return null;
+        int lb = blockData.indexOf('[');
+        int rb = blockData.lastIndexOf(']');
+        if (lb < 0 || rb <= lb) return blockData;
+
+        String head = blockData.substring(0, lb);
+        String body = blockData.substring(lb + 1, rb);
+        StringBuilder out = new StringBuilder(head).append('[');
+        boolean first = true;
+        for (String part : body.split(",")) {
+            String t = part.trim();
+            int eq = t.indexOf('=');
+            String k = eq < 0 ? t : t.substring(0, eq).trim();
+            if (isDynamicState(k)) continue;
+            if (!first) out.append(',');
+            out.append(t);
+            first = false;
+        }
+        return out.append(']').toString();
     }
 
     /** 把「基准朝向 NORTH 下的方块状态」按 {@code dir} 旋转。 */
