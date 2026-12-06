@@ -299,8 +299,18 @@ public class SuperMbCore extends SlimefunItem implements InventoryBlock, EnergyN
         }
     }
 
-    private static final ItemStack BACKGROUND =
-            new ItemStack(org.bukkit.Material.GRAY_STAINED_GLASS_PANE);
+    private static final ItemStack BACKGROUND = blankPane();
+
+    /** 无名黑色玻璃板（避免鼠标悬停露出物品名）。 */
+    private static ItemStack blankPane() {
+        ItemStack pane = new ItemStack(org.bukkit.Material.BLACK_STAINED_GLASS_PANE);
+        org.bukkit.inventory.meta.ItemMeta meta = pane.getItemMeta();
+        if (meta != null) {
+            meta.setDisplayName(" ");
+            pane.setItemMeta(meta);
+        }
+        return pane;
+    }
 
     private static boolean isSlot(int[] slots, int i) {
         for (int s : slots) if (s == i) return true;
@@ -335,9 +345,39 @@ public class SuperMbCore extends SlimefunItem implements InventoryBlock, EnergyN
         if (formed) {
             SmbPreview.cleanup(block);
         } else {
-            SmbPreview.show(block, structureModel);
+            // 主体投影要连卫星一起画：否则玩家摆完主体还是不知道卫星该放哪、长什么样
+            SmbPreview.show(block, structureModel, satellitePieces(block));
         }
         return formed;
+    }
+
+    /**
+     * 把 {@code satellite_slots} 里每台卫星的结构转成投影片段。
+     *
+     * <p>卫星<b>还没放置</b>时也要能画 —— 从卫星物品原型（{@code TT.sfItem(id)}）
+     * 拿它的 structure，玩家才知道「这里该摆一台什么样的机器」。</p>
+     */
+    private List<SmbPreview.SatellitePiece> satellitePieces(Block core) {
+        if (slots.isEmpty()) return java.util.Collections.emptyList();
+        List<SmbPreview.SatellitePiece> out = new ArrayList<>();
+        var dir = SuperStructure.dirOf(core.getLocation());
+        for (SuperMbSlot slot : slots.values()) {
+            Location satLoc = slot.resolve(core.getLocation(), dir);
+            if (satLoc == null || satLoc.getWorld() == null) continue;
+            SuperStructure model = null;
+            try {
+                var sf = TT.sfItem(slot.satelliteId());
+                if (sf instanceof SuperMbSatellite proto) {
+                    model = proto.getStructureModel();
+                }
+            } catch (Throwable ignored) {
+                // 卫星原型取不到就跳过
+            }
+            if (model != null && !model.isEmpty()) {
+                out.add(new SmbPreview.SatellitePiece(satLoc, model));
+            }
+        }
+        return out;
     }
 
     /** 自动模式的每刻入口：静默失败（不刷屏）。 */

@@ -51,8 +51,8 @@ public class SuperMbSatellite extends SlimefunItem implements InventoryBlock, En
     /** BlockData 里记「下次可产出的毫秒时间戳」。 */
     private static final String DATA_READY = "SMB_SAT_READY";
 
-    /** 非功能槽的填充物。 */
-    private static final ItemStack BACKGROUND = new ItemStack(Material.GRAY_STAINED_GLASS_PANE);
+    /** 非功能槽的填充物：黑色玻璃板，名字是一个空格（不显示悬浮名）。 */
+    private static final ItemStack BACKGROUND = blankPane();
 
     private final String type;
     private final int[] inputSlots;
@@ -84,16 +84,25 @@ public class SuperMbSatellite extends SlimefunItem implements InventoryBlock, En
 
         createPreset(this, getItemName(), this::constructMenu);
 
-        // 有配方才注册 ticker —— 纯供料卫星不该白白吃 tick 预算
-        if (!this.recipes.isEmpty()) {
+        // 卫星需要 tick 做两件事：跑自己的配方（如果有）+ 结构判定与摆放投影
+        //（没有投影的话玩家不知道这台卫星自己该怎么搭）
+        {
             addItemHandler(new BlockTicker() {
                 @Override
                 public void tick(Block block, SlimefunItem item,
                                  com.xzavier0722.mc.plugin.slimefun4.storage.controller.SlimefunBlockData data) {
                     BlockMenu menu = BlockStorage.getInventory(block.getLocation());
-                    if (menu == null) return;
                     try {
-                        SuperMbSatellite.this.craftOnce(block, menu);
+                        // 结构没搭好 → 出投影（卫星自己也是独立机器）
+                        boolean formed = SuperMbSatellite.this.isFormed(block);
+                        if (!formed) {
+                            SmbPreview.show(block, structureModel);
+                            return;
+                        }
+                        SmbPreview.cleanup(block);
+                        if (menu != null && !recipes.isEmpty()) {
+                            SuperMbSatellite.this.craftOnce(block, menu);
+                        }
                     } catch (Throwable t) {
                         TT.log("[超大型结构] 卫星 tick 异常 " + block.getLocation() + ": " + t);
                     }
@@ -110,6 +119,7 @@ public class SuperMbSatellite extends SlimefunItem implements InventoryBlock, En
             @Override
             public void onPlayerBreak(BlockBreakEvent event, ItemStack tool, List<ItemStack> drops) {
                 SuperMbRegistry.unregister(event.getBlock().getLocation());
+                SmbPreview.cleanup(event.getBlock());
                 collectDrops(event.getBlock(), drops);
             }
         });
@@ -297,6 +307,17 @@ public class SuperMbSatellite extends SlimefunItem implements InventoryBlock, En
             if (contains(inputSlots, i) || contains(outputSlots, i)) continue;
             preset.addItem(i, BACKGROUND, (pl, slot, item, action) -> false);
         }
+    }
+
+    /** 无名黑色玻璃板（{@code name: ' '} 的效果，避免鼠标悬停时露出物品名）。 */
+    private static ItemStack blankPane() {
+        ItemStack pane = new ItemStack(Material.BLACK_STAINED_GLASS_PANE);
+        org.bukkit.inventory.meta.ItemMeta meta = pane.getItemMeta();
+        if (meta != null) {
+            meta.setDisplayName(" ");
+            pane.setItemMeta(meta);
+        }
+        return pane;
     }
 
     private static boolean contains(int[] slots, int i) {

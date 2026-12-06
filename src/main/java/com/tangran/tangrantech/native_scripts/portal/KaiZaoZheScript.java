@@ -127,11 +127,19 @@ public final class KaiZaoZheScript implements NativeLifecycleScript {
         Player player = event.getPlayer();
         event.setCancelled(true);
 
-        // 结构不完整：给出缺块投影 + 明确提示，但界面照旧打开
-        //（玩家可能想先选好资源，再去补方块）
+        // Shift + 右键 = 切换投影开关（老手搭熟后可以关掉）
+        if (player.isSneaking()) {
+            boolean on = com.tangran.tangrantech.machines.supermb.SmbPreview.toggle(block);
+            tell(player, on ? "§a投影已开启" : "§7投影已关闭");
+            return true;
+        }
+
+        // 结构不完整：给投影 + 提示，并且**不允许使用**
+        //（与 supermultiblockmachine 一致：没搭好就是一堆废方块）
         if (sf instanceof com.tangran.tangrantech.machines.supermb.SuperMbCore coreItem) {
             if (!coreItem.checkStructureOnly(block)) {
                 tell(player, "§c结构不完整，先按半透明投影补齐方块。");
+                return true;      // ← 不再打开界面
             }
         }
 

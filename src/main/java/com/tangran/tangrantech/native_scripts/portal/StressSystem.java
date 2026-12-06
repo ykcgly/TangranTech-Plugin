@@ -96,9 +96,10 @@ public final class StressSystem {
         SuperMbCore coreItem = coreOf(core);
         if (coreItem == null) return false;
 
-        // 结构必须完整，否则拉杆拉不出力
-        if (!formed(coreItem, core)) {
-            tell(player, "§c结构不完整，拉杆拉不动（糖力无处传导）。");
+        // 三台结构都要完整：主体 + 应力装置（钟必须在）+ 收集装置
+        String missing = missingStructure(core, coreItem);
+        if (missing != null) {
+            tell(player, "§c结构不完整（" + missing + "），拉杆拉不动。");
             return true;
         }
 
@@ -365,10 +366,48 @@ public final class StressSystem {
         return null;
     }
 
-    private static boolean formed(SuperMbCore coreItem, Block core) {
-        // 结构判定交给 core 自己的 structure；这里用一个简单探测：
-        // 收集箱与拉杆都在位就算成形（完整判定在 core.tick 里已经做过）
-        return findChest(core, coreItem) != null;
+    /**
+     * 校验「主体 + 应力装置 + 收集装置」三台结构是否都成形。
+     *
+     * <p>早期实现只看收集箱存不存在 —— 于是钟可以不放、卫星结构可以残缺，
+     * 拉杆照样能拉。现在每台机器都用它<b>自己的</b> structure 判定：</p>
+     * <ul>
+     *   <li>主体：{@link SuperMbCore#checkStructureOnly}</li>
+     *   <li>应力装置 / 收集装置：各自的 {@link SuperMbSatellite#getStructureModel} +
+     *       {@code isFormed}（钟/书架是它们自己的 core，缺了就判定失败）</li>
+     * </ul>
+     *
+     * @return 缺哪一台；全部成形返回 null
+     */
+    private static String missingStructure(Block core, SuperMbCore coreItem) {
+        // 主体
+        if (!coreItem.checkStructureOnly(core)) return "主体";
+
+        // 应力装置（core = 钟）
+        Location stressLoc = slotLocation(core, coreItem, "stress");
+        if (stressLoc == null || stressLoc.getWorld() == null) return "缺少应力装置";
+        if (!satelliteFormed(stressLoc)) return "应力装置";
+
+        // 收集装置（core = 雕纹书架）
+        Location collectorLoc = slotLocation(core, coreItem, "collector");
+        if (collectorLoc == null || collectorLoc.getWorld() == null) return "缺少收集装置";
+        if (!satelliteFormed(collectorLoc)) return "收集装置";
+
+        return null;
+    }
+
+    /** 某台卫星自身的结构是否成形。 */
+    private static boolean satelliteFormed(Location loc) {
+        try {
+            Block block = loc.getBlock();
+            SlimefunItem sf = BlockStorage.check(block);
+            if (!(sf instanceof com.tangran.tangrantech.machines.supermb.SuperMbSatellite sat)) {
+                return false;
+            }
+            return sat.isFormed(block);
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     // ==================================================================

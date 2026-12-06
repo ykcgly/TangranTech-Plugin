@@ -97,6 +97,13 @@ public final class ProbeIndex {
     public static synchronized void shutdown() {
         if (conn == null) return;
         try {
+            // WAL 模式下已采量可能还在 -wal 文件里；显式 checkpoint 再关连接，
+            // 否则服务器重启会把最近的开采记录丢掉（表现为「剩余量被刷新」）
+            try (Statement st = conn.createStatement()) {
+                st.execute("PRAGMA wal_checkpoint(TRUNCATE)");
+            } catch (SQLException ignored) {
+                // checkpoint 失败也要继续关连接
+            }
             conn.close();
         } catch (SQLException ignored) {
             // 关不掉也无所谓，进程退出会释放
