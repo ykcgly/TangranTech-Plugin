@@ -177,12 +177,30 @@ public final class SmbPreview {
             Material mat = c.wantMaterial();
             if (mat == null || !mat.isBlock()) mat = Material.GLASS;
             Material finalMat = mat;
+
+            // 投影用「期望方块的完整状态」渲染：
+            // 上半砖 / 下半砖、楼梯朝向、漏斗方向在投影里都能一眼看出来，
+            // 玩家不用去读悬浮文字就知道该放成什么样
+            org.bukkit.block.data.BlockData previewData;
+            try {
+                String wantData = c.wantBlockData();
+                if (wantData != null && !wantData.isBlank()) {
+                    String rotated = com.tangran.tangrantech.machines.TTSuperMultiBlockMachine
+                            .rotateBlockDataFor(wantData, dir);
+                    previewData = org.bukkit.Bukkit.createBlockData(rotated);
+                } else {
+                    previewData = finalMat.createBlockData();
+                }
+            } catch (Throwable t) {
+                previewData = finalMat.createBlockData();
+            }
+            org.bukkit.block.data.BlockData finalData = previewData;
             List<Entity> group = new ArrayList<>(2);
 
             // 半透明方块（BlockDisplay 原点就在实体坐标上，不能再 +0.5）
             try {
                 BlockDisplay d = world.spawn(loc.clone(), BlockDisplay.class, e -> {
-                    e.setBlock(finalMat.createBlockData());
+                    e.setBlock(finalData);
                     e.setViewRange(0.6f);
                     e.setPersistent(false);
                     e.setTransformation(new Transformation(
