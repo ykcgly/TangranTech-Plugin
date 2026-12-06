@@ -125,6 +125,11 @@ public final class KaiZaoZheScript implements NativeLifecycleScript {
         if (sf == null || !ITEM_ID.equalsIgnoreCase(sf.getId())) return false;
 
         Player player = event.getPlayer();
+
+        // 只有空手才走「切层 / 开关投影 / 开界面」这一套；
+        // 手里拿着东西（方块、漏斗、扳手…）就当成正常交互，别抢玩家的操作
+        if (!isHandEmpty(player)) return false;
+
         event.setCancelled(true);
 
         // ── 右键分流 ──
@@ -499,6 +504,16 @@ public final class KaiZaoZheScript implements NativeLifecycleScript {
     // ==================================================================
     // 工具
     // ==================================================================
+
+    /** 主手是否空着。 */
+    private static boolean isHandEmpty(Player player) {
+        try {
+            var hand = player.getInventory().getItemInMainHand();
+            return hand == null || hand.getType().isAir();
+        } catch (Throwable ignored) {
+            return true;
+        }
+    }
 
     private static SlimefunItem safeCheck(Block block) {
         try {

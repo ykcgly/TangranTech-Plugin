@@ -127,6 +127,12 @@ public class SuperMbSatellite extends SlimefunItem implements InventoryBlock, En
             var clicked = event.getClickedBlock();
             if (clicked.isEmpty()) return;
             Block b = clicked.get();
+            var p = event.getPlayer();
+
+            // 只有空手才接管右键；拿东西时放行（贴着 core 放漏斗、用扳手等）
+            org.bukkit.inventory.ItemStack hand = p.getInventory().getItemInMainHand();
+            boolean emptyHand = hand == null || hand.getType().isAir();
+            if (!emptyHand) return;
 
             // 成形 → 自己打开 BlockMenu。
             // 不能指望 Slimefun 的「右键自动开店」：那套只对 ScriptMachineItem 之类
@@ -156,7 +162,6 @@ public class SuperMbSatellite extends SlimefunItem implements InventoryBlock, En
             }
 
             try {
-                var p = event.getPlayer();
                 if (p.isSneaking()) {
                     boolean on = SmbPreview.toggle(b);
                     p.sendMessage(on ? "§a投影已开启" : "§7投影已关闭");
