@@ -127,29 +127,42 @@ public final class KaiZaoZheScript implements NativeLifecycleScript {
         Player player = event.getPlayer();
         event.setCancelled(true);
 
-        // ── 右键分流（与 SuperBlocks 的 switchLayer 对齐）──
-        //  未成形：右键 = 切下一层；潜行右键 = 切上一/全部层
-        //  已成形但卫星没齐：潜行右键 = 关闭剩余卫星投影
-        //  整体成形：右键 = 打开界面
+        // ── 右键分流 ──
+        //  未成形（主体没搭完）：右键 = 切下一层；潜行右键 = 开关整体投影
+        //  主体成形、卫星没齐：右键 = 切下一层；潜行右键 = 开关卫星投影
+        //  整体成形：右键 = 打开界面；潜行右键 = 无操作
         boolean formed = true;
+        boolean satDone = true;
         if (sf instanceof com.tangran.tangrantech.machines.supermb.SuperMbCore coreItem) {
             formed = coreItem.checkStructureOnly(block);
+            satDone = coreItem.satellitesFormed(block);
         }
 
         if (!formed) {
-            String msg = com.tangran.tangrantech.machines.supermb.SmbPreview
-                    .cycleLayer(block, player.isSneaking());
-            tell(player, msg != null ? msg
-                    : "§c结构不完整，先按半透明投影补齐方块（右键可切换显示层）。");
+            if (player.isSneaking()) {
+                boolean on = com.tangran.tangrantech.machines.supermb.SmbPreview.toggle(block);
+                tell(player, on ? "§a投影已开启" : "§7投影已关闭");
+            } else {
+                String msg = com.tangran.tangrantech.machines.supermb.SmbPreview.cycleLayer(block);
+                tell(player, msg != null ? msg
+                        : "§c结构不完整，先按半透明投影补齐方块（右键可切换显示层）。");
+            }
             return true;          // 未成形一律不打开界面
         }
 
-        if (player.isSneaking()) {
-            // 整体已成形：此时投影只剩「多余的卫星结构」，允许关掉
-            boolean on = com.tangran.tangrantech.machines.supermb.SmbPreview.toggle(block);
-            tell(player, on ? "§a投影已开启" : "§7投影已关闭");
+        if (!satDone) {
+            if (player.isSneaking()) {
+                boolean on = com.tangran.tangrantech.machines.supermb.SmbPreview.toggleSatellites(block);
+                tell(player, on ? "§a卫星投影已开启" : "§7卫星投影已关闭");
+            } else {
+                String msg = com.tangran.tangrantech.machines.supermb.SmbPreview.cycleLayer(block);
+                tell(player, msg != null ? msg : "§e卫星还没搭完，右键可切换显示层。");
+            }
             return true;
         }
+
+        // 整体成形：潜行右键不做事
+        if (player.isSneaking()) return true;
 
         List<Block> probes = findProbes(block.getLocation(), player);
         Inventory inv = buildProbeList(player, block, probes);

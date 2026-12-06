@@ -5,7 +5,6 @@ import com.tangran.tangrantech.machines.superblock.SuperStructure;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import me.mrCookieSlime.Slimefun.api.BlockStorage;
 import org.bukkit.ChatColor;
@@ -58,22 +57,16 @@ public final class SmbPreview {
     /** 核心位置 key → 上次重建时间。 */
     private static final Map<String, Long> LAST = new ConcurrentHashMap<>();
 
-    /** 玩家关掉投影的核心。 */
-    private static final Set<String> DISABLED = ConcurrentHashMap.newKeySet();
-
-    /** 核心位置 key → 该结构的全部 y 层（升序）。 */
+    /** 核心位置 key → 该结构的全部 y 层（升序，运行时算出来的快照）。 */
     private static final Map<String, int[]> LAYER_YS = new ConcurrentHashMap<>();
-
-    /**
-     * 核心位置 key → 当前显示的层索引。
-     *
-     * <p>缺省（没记录）= 自动：只画最低的那个未完成层。
-     * {@code -1} = 显示所有层；{@code >=0} = 只显示 {@code LAYER_YS[idx]} 这一层。</p>
-     */
-    private static final Map<String, Integer> LAYER_STATE = new ConcurrentHashMap<>();
 
     /** 「显示所有层」的标记值。 */
     private static final int SHOW_ALL = -1;
+
+    // ── 持久化键（写在核心方块的 BlockData 上，重启不丢）──
+    private static final String DATA_LAYER = "SMB_PREVIEW_LAYER";       // 层索引 / -1=全部
+    private static final String DATA_PREVIEW_OFF = "SMB_PREVIEW_OFF";   // 1=整体投影关闭
+    private static final String DATA_SAT_OFF = "SMB_PREVIEW_SAT_OFF";   // 1=卫星投影关闭
 
     /** 一台卫星的结构：它的核心世界坐标 + 结构模型。 */
     public record SatellitePiece(Location coreLocation, SuperStructure model) {}
@@ -101,8 +94,8 @@ public final class SmbPreview {
 
         String key = key(core);
 
-        // 玩家关掉了就不画
-        if (DISABLED.contains(key)) {
+        // 玩家关掉了就不画（状态存在方块数据里，重启保留）
+        if (isOff(core)) {
             clear(key);
             return;
         }
@@ -124,7 +117,7 @@ public final class SmbPreview {
         if (model != null && !model.isEmpty()) {
             collectMissing(model, core.getLocation(), dir, missing);
         }
-        if (extras != null) {
+        if (extras != null && !isSatOff(core)) {
             for (SatellitePiece piece : extras) {
                 if (piece == null || piece.model() == null || piece.model().isEmpty()) continue;
                 if (piece.coreLocation() == null || piece.coreLocation().getWorld() == null) continue;
@@ -142,9 +135,9 @@ public final class SmbPreview {
                 .distinct().sorted().toArray();
         if (ys.length > 0) LAYER_YS.put(key, ys);
 
-        Integer state = LAYER_STATE.get(key);
+        int state = layerOf(core);
         int showY;
-        if (state == null) {
+        if (state == Integer.MIN_VALUE) {
             showY = ys.length > 0 ? ys[0] : Integer.MIN_VALUE;       // 自动：最低未完成层
         } else if (state == SHOW_ALL) {
             showY = Integer.MIN_VALUE;                                // 全部层
@@ -217,45 +210,93 @@ public final class SmbPreview {
      *
      * @return 给玩家的提示；层数 ≤ 1 时返回 null
      */
-    public static String cycleLayer(Block core, boolean down) {
+    public static String cycleLayer(Block core) {
         if (core == null) return null;
         String k = key(core);
         int[] ys = LAYER_YS.get(k);
         if (ys == null || ys.length <= 1) return null;
 
-        Integer cur = LAYER_STATE.get(k);
+        int cur = layerOf(core);
         int idx;
-        if (cur == null || cur == SHOW_ALL) {
-            idx = down ? ys.length - 1 : 0;                       // 从「全部」进入单层
-        } else if ((cur == ys.length - 1 && !down) || (cur == 0 && down)) {
-            idx = SHOW_ALL;                                        // 到底了 → 回到全部
+        if (cur == Integer.MIN_VALUE || cur == SHOW_ALL) {
+            idx = 0;                                               // 自动/全部 → 第 1 层
+        } else if (cur >= ys.length - 1) {
+            idx = SHOW_ALL;                                        // 最后一层 → 全部
         } else {
-            idx = cur + (down ? -1 : 1);
+            idx = cur + 1;
         }
 
-        LAYER_STATE.put(k, idx);
+        setLayer(core, idx);
         LAST.remove(k);                                            // 立刻重建
         return idx == SHOW_ALL
                 ? "§a已切换显示层为§f所有层"
                 : "§a已切换显示层为 §fy=" + ys[idx] + " §7(第 " + (idx + 1) + "/" + ys.length + " 层)";
     }
 
+    // ---------- 持久化读写 ----------
+
+    private static int layerOf(Block core) {
+        String raw = read(core, DATA_LAYER);
+        if (raw == null) return Integer.MIN_VALUE;                 // 未设置 = 自动
+        try {
+            return Integer.parseInt(raw);
+        } catch (NumberFormatException ignored) {
+            return Integer.MIN_VALUE;
+        }
+    }
+
+    private static void setLayer(Block core, int idx) {
+        write(core, DATA_LAYER, String.valueOf(idx));
+    }
+
+    /** 整体投影是否被玩家关掉。 */
+    public static boolean isOff(Block core) {
+        return "1".equals(read(core, DATA_PREVIEW_OFF));
+    }
+
+    /** 卫星投影是否被玩家单独关掉。 */
+    public static boolean isSatOff(Block core) {
+        return "1".equals(read(core, DATA_SAT_OFF));
+    }
+
+    private static String read(Block core, String key) {
+        try {
+            return BlockStorage.getLocationInfo(core.getLocation(), key);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static void write(Block core, String key, String value) {
+        try {
+            BlockStorage.addBlockInfo(core, key, value);
+        } catch (Throwable ignored) {
+            // 下次重试
+        }
+    }
+
     /** 切换某台核心的投影开关。 */
     public static boolean toggle(Block core) {
         if (core == null) return false;
-        String k = key(core);
-        if (DISABLED.remove(k)) {
-            LAST.remove(k);      // 立刻重建
-            return true;         // 现在是「开」
-        }
-        DISABLED.add(k);
-        clear(k);
-        return false;            // 现在是「关」
+        boolean nowOff = !isOff(core);
+        write(core, DATA_PREVIEW_OFF, nowOff ? "1" : "0");
+        if (nowOff) clear(key(core));
+        else LAST.remove(key(core));           // 立刻重建
+        return !nowOff;                        // true = 现在是「开」
     }
 
-    /** 投影当前是否开着。 */
+    /** 只切换卫星部分的投影。 */
+    public static boolean toggleSatellites(Block core) {
+        if (core == null) return false;
+        boolean nowOff = !isSatOff(core);
+        write(core, DATA_SAT_OFF, nowOff ? "1" : "0");
+        LAST.remove(key(core));                // 立刻重建（只影响卫星片段）
+        return !nowOff;
+    }
+
+    /** 整体投影当前是否开着。 */
     public static boolean isEnabled(Block core) {
-        return core != null && !DISABLED.contains(key(core));
+        return core != null && !isOff(core);
     }
 
     /** 结构成形 / 方块被拆时撤掉投影。 */
@@ -264,9 +305,8 @@ public final class SmbPreview {
         String k = key(core);
         clear(k);
         LAST.remove(k);
-        DISABLED.remove(k);
         LAYER_YS.remove(k);
-        LAYER_STATE.remove(k);
+        // 持久化状态（SMB_PREVIEW_*）随方块一起被 BlockStorage 清掉，无需手动删
     }
 
     /** 插件卸载时清空所有投影。 */
@@ -274,9 +314,7 @@ public final class SmbPreview {
         for (String k : new ArrayList<>(SHOWN.keySet())) clear(k);
         SHOWN.clear();
         LAST.clear();
-        DISABLED.clear();
         LAYER_YS.clear();
-        LAYER_STATE.clear();
     }
 
     // ==================================================================

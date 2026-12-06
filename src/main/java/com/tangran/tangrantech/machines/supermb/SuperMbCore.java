@@ -386,7 +386,7 @@ public class SuperMbCore extends SlimefunItem implements InventoryBlock, EnergyN
     }
 
     /** 所有 satellite_slots 里点名的卫星是否都成形。 */
-    private boolean satellitesFormed(Block core) {
+    public boolean satellitesFormed(Block core) {
         if (slots.isEmpty()) return true;
         var dir = SuperStructure.dirOf(core.getLocation());
         for (SuperMbSlot slot : slots.values()) {
