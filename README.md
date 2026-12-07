@@ -25,7 +25,7 @@ RSC（RykenSlimefunCustomizer）附属项目 **糖然科技 TangranTech**[tangra
 
 ```bash
 ./gradlew build
-# 产物：libs/Slimefun4-347d926-Beta.jar
+# 产物：build/libs/TangranTech-<version>standalone.jar
 ```
 
 1. 将构建出的 jar放入服务器的 `plugins/` 目录。
