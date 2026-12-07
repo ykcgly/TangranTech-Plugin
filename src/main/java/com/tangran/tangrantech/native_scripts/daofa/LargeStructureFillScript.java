@@ -160,7 +160,9 @@ public final class LargeStructureFillScript implements NativeLifecycleScript {
             return;
         }
 
-        var dir = SuperStructure.dirOf(core.getLocation());
+        // 和投影/判定用同一个 dir（smbDirOf 做了 90° 顺时针补偿）——
+        // 早先这里用没补偿的 dirOf，填充出来和投影差 90°
+        var dir = SuperStructure.smbDirOf(core.getLocation());
         List<SuperStructure.Cell> cells = model.scanCells(core.getLocation(), dir);
 
         List<SuperStructure.Cell> missing = new ArrayList<>();
@@ -270,7 +272,11 @@ public final class LargeStructureFillScript implements NativeLifecycleScript {
             Material want = c.wantMaterial();
             boolean changed = false;
 
-            if (want != null && want.isBlock()) {
+            if (want != null && want.isBlock() && !c.core()) {
+                // 核心格跳过：发射器/雕纹书架这类核心的朝向是玩家放置时定的，
+                // yml 里的 block_data 只是导出快照，拿它覆盖会把核心转歪
+                // （填充工具建结构时尤其明显）
+                //
                 // 优先用 yml 里记录的完整方块状态（楼梯朝向 / 漏斗方向 / 滴水石锥方向…）
                 String bd = c.wantBlockData();
                 if (bd != null && !bd.isBlank()) {

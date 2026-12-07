@@ -65,12 +65,23 @@ public final class SuperStructure {
     public record StructureCheck(boolean valid, List<String> errors, List<ResolvedBlock> blocks) {}
 
     /** 一格的现状快照（供「大型结构填充棒」统计与补齐）。 */
+    /**
+     * 结构里的一格。
+     *
+     * @param core 是否是「核心格」—— 核心的朝向由玩家放置时决定，
+     *             填充不能改它的 block_data，投影也不该画它（它已经在位）
+     */
     public record Cell(Location location, Material wantMaterial, String expectSfId,
-                       String wantBlockData, boolean ok) {
+                       String wantBlockData, boolean ok, boolean core) {
 
-        /** 兼容旧调用（不带方块状态）。 */
+        /** 兼容旧调用（不带方块状态 / 不带 core 标记）。 */
         public Cell(Location location, Material wantMaterial, String expectSfId, boolean ok) {
-            this(location, wantMaterial, expectSfId, null, ok);
+            this(location, wantMaterial, expectSfId, null, ok, false);
+        }
+
+        public Cell(Location location, Material wantMaterial, String expectSfId,
+                    String wantBlockData, boolean ok) {
+            this(location, wantMaterial, expectSfId, wantBlockData, ok, false);
         }
     }
 
@@ -122,6 +133,33 @@ public final class SuperStructure {
 
     private static boolean isCore(StructureBlock b) {
         return b.x() == 0 && b.y() == 0 && b.z() == 0;
+    }
+
+    /**
+     * smb（super_mb_machine）专用的朝向读取：在 {@link #dirOf} 的基础上，
+     * 顺时针补偿 90°。
+     *
+     * <h2>为什么需要补偿</h2>
+     * <p>{@code super_mb_machine.yml} 里的结构是「朝东」视角导出的，而结构引擎
+     * 把 yml 字面坐标当作 <b>NORTH 基准</b>。两边差 90°，表现为：
+     * 玩家朝南放核心，实际搭好的结构相对投影顺时针偏了 90°。</p>
+     *
+     * <p>这里统一在读取端补偿，判定 / 投影 / 填充三条路径用的是同一个 dir，
+     * 不会出现「判定对、投影歪」的分裂。</p>
+     */
+    public static SuperBlocks.Dir smbDirOf(Location core) {
+        return cw(dirOf(core));
+    }
+
+    /** 顺时针转 90°（NORTH→EAST→SOUTH→WEST→NORTH）。 */
+    public static SuperBlocks.Dir cw(SuperBlocks.Dir d) {
+        if (d == null) return SuperBlocks.Dir.NORTH;
+        return switch (d) {
+            case NORTH -> SuperBlocks.Dir.EAST;
+            case EAST -> SuperBlocks.Dir.SOUTH;
+            case SOUTH -> SuperBlocks.Dir.WEST;
+            case WEST -> SuperBlocks.Dir.NORTH;
+        };
     }
 
     /** 核心放置时持久化的朝向；读不到或损坏时退化为 NORTH。 */
@@ -196,7 +234,7 @@ public final class SuperStructure {
         if (core.getWorld() == null) return out;
         for (StructureBlock b : blocks) {
             Location loc = at(core, b, dir);
-            out.add(new Cell(loc, b.material(), b.sfId(), b.blockData(), matches(loc, b, dir)));
+            out.add(new Cell(loc, b.material(), b.sfId(), b.blockData(), matches(loc, b, dir), isCore(b)));
         }
         return out;
     }

@@ -124,6 +124,22 @@ public class SuperMbCore extends SlimefunItem implements InventoryBlock, EnergyN
         FORMED_CACHE.put(k, checkStructureOnly(block));
     }
 
+    /**
+     * 立即重检一次结构并刷新投影（绕过 tick 节流）。
+     *
+     * <p>切层 / 开关投影这类<b>玩家主动操作</b>必须即时可见 ——
+     * 之前完全靠 tick 里的 {@link #throttledCheck}，未成形时 20 tick（1 秒）
+     * 才轮到一次，表现就是「点了要等一下投影才变」。</p>
+     */
+    public void refreshPreview(Block block) {
+        if (block == null) return;
+        try {
+            FORMED_CACHE.put(cacheKey(block), checkStructureOnly(block));
+        } catch (Throwable t) {
+            TT.log("[超大型结构] 刷新投影失败 " + block.getLocation() + ": " + t);
+        }
+    }
+
     /** 核心被拆 / 结构变动时清掉缓存。 */
     public static void invalidateCache(Block block) {
         if (block == null) return;
@@ -305,7 +321,7 @@ public class SuperMbCore extends SlimefunItem implements InventoryBlock, EnergyN
         SuperMbSlot slot = slots.get(outputTo);
         if (slot != null) {
             Location expected = slot.resolve(coreBlock.getLocation(),
-                    SuperStructure.dirOf(coreBlock.getLocation()));
+                    SuperStructure.smbDirOf(coreBlock.getLocation()));
             if (expected.getWorld() != null) {
                 BlockMenu menu = BlockStorage.getInventory(expected);
                 if (menu != null) return menu;
@@ -327,7 +343,7 @@ public class SuperMbCore extends SlimefunItem implements InventoryBlock, EnergyN
         SuperMbSlot slot = slots.get(outputTo);
         if (slot != null) {
             Location expected = slot.resolve(coreBlock.getLocation(),
-                    SuperStructure.dirOf(coreBlock.getLocation()));
+                    SuperStructure.smbDirOf(coreBlock.getLocation()));
             if (expected.getWorld() != null) {
                 SuperMbSatellite sat = SuperMbRegistry.satelliteAt(expected);
                 if (sat != null && sat.getOutputSlots().length > 0) return sat.getOutputSlots();
@@ -358,7 +374,7 @@ public class SuperMbCore extends SlimefunItem implements InventoryBlock, EnergyN
     public List<String> missingSlots(Block core) {
         List<String> out = new ArrayList<>();
         if (slots.isEmpty()) return out;
-        var dir = SuperStructure.dirOf(core.getLocation());
+        var dir = SuperStructure.smbDirOf(core.getLocation());
         for (SuperMbSlot slot : slots.values()) {
             if (!slot.satisfied(core.getLocation(), dir)) out.add(slot.describe(core.getLocation(), dir));
         }
@@ -433,7 +449,7 @@ public class SuperMbCore extends SlimefunItem implements InventoryBlock, EnergyN
     public boolean checkStructureOnly(Block block) {
         boolean selfFormed = structureModel == null || structureModel.isEmpty()
                 || structureModel.isFormed(block.getLocation(),
-                        SuperStructure.dirOf(block.getLocation()));
+                        SuperStructure.smbDirOf(block.getLocation()));
         boolean satsFormed = satellitesFormed(block);
 
         if (selfFormed && satsFormed) {
@@ -486,7 +502,7 @@ public class SuperMbCore extends SlimefunItem implements InventoryBlock, EnergyN
     /** 所有 satellite_slots 里点名的卫星是否都成形。 */
     public boolean satellitesFormed(Block core) {
         if (slots.isEmpty()) return true;
-        var dir = SuperStructure.dirOf(core.getLocation());
+        var dir = SuperStructure.smbDirOf(core.getLocation());
         for (SuperMbSlot slot : slots.values()) {
             Location satLoc = slot.resolve(core.getLocation(), dir);
             if (satLoc == null || satLoc.getWorld() == null) return false;
@@ -512,7 +528,7 @@ public class SuperMbCore extends SlimefunItem implements InventoryBlock, EnergyN
     private List<SmbPreview.SatellitePiece> satellitePieces(Block core) {
         if (slots.isEmpty()) return java.util.Collections.emptyList();
         List<SmbPreview.SatellitePiece> out = new ArrayList<>();
-        var dir = SuperStructure.dirOf(core.getLocation());
+        var dir = SuperStructure.smbDirOf(core.getLocation());
         for (SuperMbSlot slot : slots.values()) {
             Location satLoc = slot.resolve(core.getLocation(), dir);
             if (satLoc == null || satLoc.getWorld() == null) continue;
@@ -573,7 +589,7 @@ public class SuperMbCore extends SlimefunItem implements InventoryBlock, EnergyN
         syncRecipeNames(block, coreLoc);
 
         com.tangran.tangrantech.machines.superblock.SuperBlocks.Dir dir =
-                SuperStructure.dirOf(coreLoc);
+                SuperStructure.smbDirOf(coreLoc);
 
         //   3a) 配了 satellite_slots → 按固定相对位置逐个校验（朝向感知）
         //   3b) 没配 → 退回半径内按类型计数

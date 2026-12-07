@@ -115,21 +115,21 @@ public final class SmbPreview {
         }
         LAST.put(key, now);
 
-        var dir = SuperStructure.dirOf(core.getLocation());
+        var dir = SuperStructure.smbDirOf(core.getLocation());
 
         // ── 收集所有缺失格（主结构 + 卫星）──
         List<SuperStructure.Cell> missing = new ArrayList<>();
         if (model != null && !model.isEmpty()) {
-            collectMissing(model, core.getLocation(), dir, missing);
+            collectMissing(model, core.getLocation(), dir, missing, true);   // 主体核心已在位
         }
         if (extras != null && !isSatOff(core)) {
             for (SatellitePiece piece : extras) {
                 if (piece == null || piece.model() == null || piece.model().isEmpty()) continue;
                 if (piece.coreLocation() == null || piece.coreLocation().getWorld() == null) continue;
-                // 卫星有自己的 TTHorizonDirection（它自己放置时写的），
-                // 拿核心的朝向去画卫星会整体转错方向
-                var satDir = SuperStructure.dirOf(piece.coreLocation());
-                collectMissing(piece.model(), piece.coreLocation(), satDir, missing);
+                // 三块（主体 + 应力 + 收集）是一个整体：卫星相对主体的偏移由
+                // satellite_slots 声明，绘制时必须用**主体的朝向**，
+                // 否则卫星各自的 yaw 不同，整体拼出来会歪。
+                collectMissing(piece.model(), piece.coreLocation(), dir, missing, false);   // 卫星核心要画
             }
         }
         if (missing.isEmpty()) {
@@ -368,11 +368,22 @@ public final class SmbPreview {
     // 内部
     // ==================================================================
 
+    /**
+     * 收集缺失格。
+     *
+     * @param skipCore 是否跳过「核心格」。
+     *                 <p>主体传 true：主体核心就是玩家脚下那台，已在位，画了反而挡视线。
+     *                 卫星传 false：卫星核心（钟 / 雕纹书架）还没放的时候，
+     *                 <b>必须</b>把它的位置也投影出来，否则玩家不知道卫星该放哪 ——
+     *                 之前一刀切跳过 core，导致卫星核心的投影整个消失了。</p>
+     */
     private static void collectMissing(SuperStructure model, Location coreLoc,
                                        com.tangran.tangrantech.machines.superblock.SuperBlocks.Dir dir,
-                                       List<SuperStructure.Cell> out) {
+                                       List<SuperStructure.Cell> out,
+                                       boolean skipCore) {
         try {
             for (SuperStructure.Cell c : model.scanCells(coreLoc, dir)) {
+                if (skipCore && c.core()) continue;
                 if (!c.ok()) out.add(c);
             }
         } catch (Throwable t) {

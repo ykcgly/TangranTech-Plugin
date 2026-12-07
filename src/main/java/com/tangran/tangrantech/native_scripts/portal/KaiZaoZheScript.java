@@ -151,6 +151,7 @@ public final class KaiZaoZheScript implements NativeLifecycleScript {
                 String msg = com.tangran.tangrantech.machines.supermb.SmbPreview.cycleLayer(block);
                 if (msg != null) tell(player, msg);
             }
+            refreshPreviewNow(block, sf);
             return true;          // 未成形一律不打开界面
         }
 
@@ -162,6 +163,7 @@ public final class KaiZaoZheScript implements NativeLifecycleScript {
                 String msg = com.tangran.tangrantech.machines.supermb.SmbPreview.cycleLayer(block);
                 if (msg != null) tell(player, msg);
             }
+            refreshPreviewNow(block, sf);
             return true;
         }
 
@@ -513,6 +515,22 @@ public final class KaiZaoZheScript implements NativeLifecycleScript {
     // ==================================================================
     // 工具
     // ==================================================================
+
+    /**
+     * 切层 / 开关投影后立即刷新一次投影，不等 tick 节流。
+     * 玩家点了按钮就该马上看到变化。
+     */
+    private static void refreshPreviewNow(Block block, SlimefunItem sf) {
+        try {
+            if (sf instanceof com.tangran.tangrantech.machines.supermb.SuperMbCore core) {
+                core.refreshPreview(block);
+            } else if (sf instanceof com.tangran.tangrantech.machines.supermb.SuperMbSatellite sat) {
+                sat.refreshPreview(block);
+            }
+        } catch (Throwable ignored) {
+            // 刷新失败不影响状态已生效，下次 tick 会补上
+        }
+    }
 
     /** 主手是否空着。 */
     private static boolean isHandEmpty(Player player) {
