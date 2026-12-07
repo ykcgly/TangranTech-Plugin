@@ -190,6 +190,20 @@ public class SuperMbCore extends SlimefunItem implements InventoryBlock, EnergyN
 
         createPreset(this, getItemName(), this::constructMenu);
 
+        // 放置时记录玩家朝向（TTHorizonDirection）——
+        // SuperMbCore 直接继承 SlimefunItem，不在 TTSuperMultiBlockMachine 的继承链上，
+        // 那条链里注册的 BlockPlaceHandler 完全不会生效，于是朝向永远是默认 NORTH、
+        // 投影与结构判定都不跟着转。这里自己补一个。
+        addItemHandler(new io.github.thebusybiscuit.slimefun4.core.handlers.BlockPlaceHandler(false) {
+            @Override
+            public void onPlayerPlace(org.bukkit.event.block.BlockPlaceEvent e) {
+                com.tangran.tangrantech.machines.superblock.SuperBlocks.onCorePlaced(
+                        e.getBlock().getLocation(),
+                        com.tangran.tangrantech.machines.superblock.SuperBlocks.Dir.fromYaw(
+                                e.getPlayer().getLocation().getYaw()));
+            }
+        });
+
         // 「只引用脚本」模式不跑配方系统，tick / onUse 全部转发给脚本
         boolean scriptOnly = "script".equals(this.mode);
         boolean manual = "manual".equals(this.mode);

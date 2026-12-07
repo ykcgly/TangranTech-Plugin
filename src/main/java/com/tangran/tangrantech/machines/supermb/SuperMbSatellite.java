@@ -84,6 +84,17 @@ public class SuperMbSatellite extends SlimefunItem implements InventoryBlock, En
 
         createPreset(this, getItemName(), this::constructMenu);
 
+        // 卫星也有自己的朝向（它自己放置时记录），不然卫星投影会用错的方位
+        addItemHandler(new io.github.thebusybiscuit.slimefun4.core.handlers.BlockPlaceHandler(false) {
+            @Override
+            public void onPlayerPlace(org.bukkit.event.block.BlockPlaceEvent e) {
+                com.tangran.tangrantech.machines.superblock.SuperBlocks.onCorePlaced(
+                        e.getBlock().getLocation(),
+                        com.tangran.tangrantech.machines.superblock.SuperBlocks.Dir.fromYaw(
+                                e.getPlayer().getLocation().getYaw()));
+            }
+        });
+
         // 卫星需要 tick 做两件事：跑自己的配方（如果有）+ 结构判定与摆放投影
         //（没有投影的话玩家不知道这台卫星自己该怎么搭）
         {

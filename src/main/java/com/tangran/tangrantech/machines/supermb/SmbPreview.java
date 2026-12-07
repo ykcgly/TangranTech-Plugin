@@ -126,7 +126,10 @@ public final class SmbPreview {
             for (SatellitePiece piece : extras) {
                 if (piece == null || piece.model() == null || piece.model().isEmpty()) continue;
                 if (piece.coreLocation() == null || piece.coreLocation().getWorld() == null) continue;
-                collectMissing(piece.model(), piece.coreLocation(), dir, missing);
+                // 卫星有自己的 TTHorizonDirection（它自己放置时写的），
+                // 拿核心的朝向去画卫星会整体转错方向
+                var satDir = SuperStructure.dirOf(piece.coreLocation());
+                collectMissing(piece.model(), piece.coreLocation(), satDir, missing);
             }
         }
         if (missing.isEmpty()) {
