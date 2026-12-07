@@ -161,14 +161,46 @@ public final class SuperStructure {
         return b.x() == 0 && b.y() == 0 && b.z() == 0;
     }
 
-    /** 核心放置时持久化的朝向；读不到或损坏时退化为 NORTH。 */
+    /**
+     * 核心的朝向。优先级：
+     *
+     * <ol>
+     *   <li><b>方块自身的 {@code facing}</b> —— 发射器 / 雕纹书架 / 钟 / 熔炉这些
+     *       有朝向的方块，玩家放的时候就已经决定了朝向，这是最直观也最可靠的来源。
+     *       之前只读 {@code TTHorizonDirection}，一旦那条持久化没写进去（旧核心、
+     *       写入失败、存档迁移），朝向就永远是默认 NORTH，玩家朝东放也显示朝北。</li>
+     *   <li>没有 facing 的方块，回落到放置时持久化的 {@code TTHorizonDirection}。</li>
+     *   <li>都没有 → NORTH。</li>
+     * </ol>
+     */
     public static SuperBlocks.Dir dirOf(Location core) {
+        // ① 方块自身的朝向
+        try {
+            org.bukkit.block.Block b = core.getBlock();
+            org.bukkit.block.data.BlockData bd = b.getBlockData();
+            if (bd instanceof org.bukkit.block.data.Directional d) {
+                switch (d.getFacing()) {
+                    case NORTH -> { return SuperBlocks.Dir.NORTH; }
+                    case EAST -> { return SuperBlocks.Dir.EAST; }
+                    case SOUTH -> { return SuperBlocks.Dir.SOUTH; }
+                    case WEST -> { return SuperBlocks.Dir.WEST; }
+                    default -> { /* up / down：不是水平朝向，走回落 */ }
+                }
+            }
+        } catch (Throwable ignored) {
+            // 读不到方块就回落
+        }
+
+        // ② 放置时持久化的朝向
         try {
             String s = StorageCacheUtils.getData(core, "TTHorizonDirection");
-            return (s == null || s.isEmpty()) ? SuperBlocks.Dir.NORTH : SuperBlocks.Dir.valueOf(s);
-        } catch (Throwable t) {
-            return SuperBlocks.Dir.NORTH;
+            if (s != null && !s.isEmpty()) return SuperBlocks.Dir.valueOf(s);
+        } catch (Throwable ignored) {
+            // 走兜底
         }
+
+        // ③ 兜底
+        return SuperBlocks.Dir.NORTH;
     }
 
     /** 把一格旋到指定朝向并换成世界绝对坐标。 */
