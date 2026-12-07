@@ -25,10 +25,12 @@ RSC（RykenSlimefunCustomizer）附属项目 **糖然科技 TangranTech**[tangra
 
 ```bash
 ./gradlew build
-# 产物：build/libs/TangranTech-<version>standalone.jar
+# 产物（双线兼容，同一份源码编两次）：
+#   build/libs/TangranTech-<version>-standalone.jar      → Paper 1.21.x（Java 21）
+#   build/libs/TangranTech-<version>-standalone-mc26.jar → Paper 26.3+（Java 25）
 ```
 
-1. 将构建出的 jar放入服务器的 `plugins/` 目录。
+1. 按服务器版本选对应 jar 放入 `plugins/` 目录（1.21.x 用 standalone，26.3+ 用 standalone-mc26）。
 2. 重启服务器。
 
 ---

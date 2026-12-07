@@ -8,6 +8,51 @@
 
 ---
 
+## 2.2.0 — 2026-12-08
+
+**主题：双线兼容构建 —— 同一份源码编译 Paper 1.21.x 与 26.3 两个产物。**
+
+### 背景
+
+Minecraft 26.1 起弃用 1.x 版本命名（26.3 = 2026-09-15 发布），要求 Java 25；
+Paper 坐标格式从 `1.21.x-R0.1-SNAPSHOT` 改为 `26.3.build.N-stable`。
+用户口径：**1.21.x 与 26.3 都要可用（双线兼容）**，先发 2.1.10 hotfix，本版为 26.3 支持版。
+
+### 构建产物：一份源码，两个 jar
+
+| 产物 | 服务器 | 依赖基线 | 字节码 |
+|---|---|---|---|
+| `TangranTech-<v>-standalone.jar` | Paper 1.21.x | paper-api 1.21.11 + Slimefun4-347d926 | Java 21（major 65） |
+| `TangranTech-<v>-standalone-mc26.jar` | Paper 26.3+ | paper-api 26.3.build.273-stable + Slimefun-8c866e3 | Java 25（major 69） |
+
+- Gradle wrapper 8.11.1 → **9.1.0**（Java 25 支持的官方起始版本）；
+- 新增 `mc26` 源集编译同一份 `src/main/java`（Java 25 工具链 + release 25），
+  API 分叉时才在 `src/mc26/java` 放覆写（当前为空）；
+- `build.bat` 的 JAVA_HOME 修正为 `C:\Program Files\Zulu\zulu-21`（旧路径 jdk-21.0.12 已不存在）；
+- `plugin.yml` 两个产物共用（api-version 保持 '1.21'——Slimefun 8c866e3 自身声明
+  "1.16" 且在 26.3 服正常运行，证明 Paper 26.3 接受旧 api-version）。
+
+### 兼容性验证（编译期）
+
+- Slimefun 源码 import 共 42 个，逐一核对在 8c866e3 里全部存在（`MultiBlockMachine`
+  早已在 `core.multiblocks` 包，源码无需改动）；
+- **mc26 源集一次编译通过、零错误零改动**——本插件用到的 Paper API 面
+  （Display / EntityPotionEffectEvent / BlockData / PDC 等）在 26.3 里签名兼容。
+
+### 运行期待验证（26.3 服实测）
+
+- Slimefun 互操作（BlockStorage / ChestMenu / 注册顺序）；
+- LogiTech 对接反射签名（`PostSetupTasks.startPostRegister` 等，新构建可能漂移；
+  失败会静默降级为不对接，不影响启动）；
+- Display 投影实体、SQLite 落库、事件行为。
+
+### 升级说明
+
+- 1.21.x 服：继续用 `standalone.jar`，无任何行为变化；
+- 26.3+ 服：用 `standalone-mc26.jar`，需完整重启（不是 reload）；无配置/数据迁移。
+
+---
+
 ## 2.1.10 — 2026-12-08
 
 **主题：修复未装 LuckPerms 时整段加载中断（26.3 服首装实测暴露）。**

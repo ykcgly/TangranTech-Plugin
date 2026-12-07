@@ -2,7 +2,7 @@
 chcp 65001 >nul
 cd /d "%~dp0"
 
-set "JAVA_HOME=C:\Program Files\Java\jdk-21.0.12"
+set "JAVA_HOME=C:\Program Files\Zulu\zulu-21"
 if not exist "%JAVA_HOME%\bin\java.exe" (
     echo [错误] 找不到 JDK：%JAVA_HOME%
     echo         请修改本文件里的 JAVA_HOME 路径
