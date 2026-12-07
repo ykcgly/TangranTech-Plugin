@@ -4,7 +4,8 @@
 糖然科技 TangranTech：RSC（RykenSlimefunCustomizer）附属 → 独立 Slimefun4 jar 插件。
 包名 `com.tangran.tangrantech`，主类 `TangranTechPlugin`，上下文 `TT`。
 目标 Paper 1.21.x + Slimefun4 Beta（`libs/Slimefun4-347d926-Beta.jar`，compileOnly）。
-产物 `TangranTech-2.1.7-standalone.jar`（约 7.1 MB，含 xerial sqlite-jdbc 驱动与常用平台原生库）。构建：`./gradlew build`（JDK 21，见 gradle.properties 的 org.gradle.java.home，默认 JDK 25 会崩在配置阶段）。
+当前源码版本 **2.1.10-standalone**（v2.1.7 → v2.1.8 → v2.1.9 → v2.1.10），产物 `TangranTech-2.1.10-standalone.jar`（约 7.2 MB，含 xerial sqlite-jdbc 驱动与常用平台原生库）。`gradle.properties` 已删除（2d1dcde「去除固定jdk地址」），`build.gradle.kts` 用 `toolchain JavaLanguageVersion.of(21)`，构建走环境变量 JAVA_HOME，或双击 `build.bat`（内嵌 `JAVA_HOME=C:\Program Files\Java\jdk-21.0.12`，找不到会报错提示改路径；本机实际可用 JDK 在 `C:\Program Files\Zulu\`，有 zulu-17/21/25）。部署脚本：`deploy.ps1`（运行中三级降级替换 jar）、`restart-deploy.ps1`（停服后替换 + 可选 `-Restart`）；两者默认路径是作者机器的 `C:\Users\lenovo\...`，换机需改参数。新增 content yml 必须同步加进 `build.gradle.kts` 的 `contentFiles` 白名单，否则打不进 jar、loader 读到空配置（静默失效）。
+**26.3 升级口径（2026-12-08 用户定）**：双线兼容（1.21.x + 26.3 都要可用）；26.3 = Minecraft 新版本方案（26.1 起弃用 1.x），要 Java 25，Paper 坐标格式改为 `io.papermc.paper:paper-api:26.3.build.273-stable`；Slimefun 26.3 jar 由用户提供本地 libs；本机已有 Zulu 25。发版策略 = 先 hotfix 后 26.3 支持版。
 **发版流程**：改 `build.gradle.kts` 的 `version` + `src/main/resources/plugin.yml` 的 `version` + README 产物路径 → 构建 → 提交 → `git tag -a vX.Y.Z` → 推 main 与 tag → GitHub Release（本机无 gh CLI，走 REST API：`git credential fill` 取已缓存 token 后 curl POST `/releases`，再 POST `uploads.github.com/.../assets` 传 jar）。
 
 ## ⛔ 推送铁律（YG 明令，违反即事故）
@@ -98,6 +99,28 @@ LogiTech 把全部重活放在 `RecipeSupporter` 的静态块里，靠「第 1 t
 现在的做法：`scheduleRegister` 轮询对方 `PostSetupTasks.startPostRegister`（该 clinit 只有一个
 HashSet，不牵连 RecipeSupporter），等到才登记；`resolve()` 首行 `if (!postRegisterDone()) return false`。
 判断对方是否「已就绪碰表」，只找它自己的**无害标志字段**，绝不读目标类的成员来试探。
+
+## 2026-12-08 新增子系统（v2.1.8 / v2.1.9，改代码前必读）
+
+**版本脉络**：v2.1.8 = GEO 资源系统 + 开凿者三结构 block_data 化 + 投影交互修复；v2.1.9 = 大型结构朝向系统重做 + 判定放宽 + 性能/交互修复。`CHANGELOG.md` 有开发者视角逐条记录（2.1.7 前的细记录仍在根目录 `转化报告.md`）。
+
+**⑭ 大型结构两套并存，别混**：`super_multi_block_machines.yml` → 老 `SuperBlocks` + `TTSuperMultiBlockMachine`（4 台，字符矩阵）；新增 `super_mb_machine.yml` → `machines/supermb/` 六件套（`SuperMbCore` 主体 / `SuperMbSatellite` 卫星 / `SuperMbRegistry` 索引 / `SuperMbRecipe` / `SuperMbSlot` / `SmbPreview`）+ `load/SuperMbMachineLoader`。后者是「开凿者」三装置复合结构（主体 TR_KZZ = 发射器、卫星 TR_KZZYL 应力 = 钟 / TR_KZZSJ 收集 = 雕纹书架）。
+
+**⑮ 朝向系统唯一换算点（a196292 才是真根因）**：`SuperStructure.at()` 是全类唯一坐标换算，`SuperStructure.matches()` 是唯一方块状态旋转点，二者用同一个 `d = effective(actualDir) = (actual - baseDir) mod 4`。yml 新增 `base_dir`（开凿者三结构写 `east`，因为按发射口朝东导出）；外部一律传**机器实际朝向**，谁再自己算一次 effective 就会出现「判定对、投影错 90°」的半对半错。`SuperMbRegistry.effectiveDir(loc)`：卫星取主体朝向（卫星怎么放都不影响），否则用自己。`SuperStructure.dirOf` 优先级：**方块 facing → TTHorizonDirection → NORTH**，且带 BlockData 指纹缓存（DIR_CACHE，>1024 清空），改朝向要 `invalidateDir`。`Dir.fromYaw` 已按 MC 约定修正：`0°=南(+Z) / 90°=西(-X) / 180°=北(-Z) / 270°=东(+X)`（之前当数学角度，整体差 180°）。
+
+**⑯ 方块状态判定规则（YG 定）**：投影/填充严格按 `block_data` 摆（玩家照着搭出一模一样），但**判定只认材质 + 形态**。参与比对：材质、`type`（半砖 bottom/top）、`half`（楼梯上下）、粘液 id；忽略：`facing`、`shape`、`axis`、四向连接、`waterlogged`、`powered/triggered/slot_*_occupied`。`Expect` record 新增第三字段 `blockData`，两参构造器兼容旧写法。`matchesBlock` 带 dir 重载会旋转期望的状态再比。
+
+**⑰ 结构检查节流（TPS 主因）**：`SuperMbCore.throttledCheck` 未成形 20 tick / 成形后 500 tick 各扫一次，且仅玩家 48 格内；首刻立即扫一次。成形状态有 `FORMED_CACHE`，拉杆/判定读缓存 O(1)。`refreshPreview(block)` 供放置/破坏事件即时刷新（否则投影延迟 1 秒）。`SmbPreview.MAX_CELLS` 48 → 128（开凿者主体上百格），默认显示**全部未完成层**（原来只画最低层，看着像残缺投影）。
+
+**⑱ 糖力应力系统** `StressSystem`：拉杆 +1 sN，`REQUIRED=40` 开采一次；拉杆 90ms 节流（连点不触发全量结构校验/写库，这才是掉 TPS 的来源未通电探测器不可选定）；所有力源统一走 `addStress(Block,int)`。`ProbeIndex` 是区块级账本（探测器/开凿者同步剩余量），`GeoChunkTable` 按世界种子生成每区块矿藏，`GeoResource` 按世界类型/群系给供给量。**探测器被拆后立即失效**：材质 / sfId / owner 三重校验（931974e）。
+
+**⑲ 时间口径**：Slimefun 的 `MachineRecipe` / `MachineFuel` 构造参数就是**秒**，内部 `ticks = seconds*2`（javap 实证）。`Recipes.readOne` 不要额外乘 2；`Recipes.readOutputs` 用 `setTicks(tickRate)`；造物匣 `tickRate` 是粘液刻（10 = 5 秒）。`耗时` lore = `getTicks()/2`，奇数刻显示 `.5`。
+
+**⑳ 脚本派发与掉落**：`ScriptMachineItem` 继承 `SlimefunItem`（非 `AContainer`），原本没有 BlockBreakHandler → 挖掉脚本机器输出槽物品全丢；现在挂 handler 只收 input+output 槽（装饰槽不碰，否则又掉绿玻璃板），并调 `NativeScript.onBreak(event, menu, drops)` 让脚本清自身状态。`NativeScript.wantsLeftClick()` 默认 false，`ScriptItemListener` 只在脚本显式声明时放行左键（误触防护保留）；`YanhuoSelectionScript` 覆写 true（否则 Shift+左键打不开异火界面）。
+
+**㉑ Boss 战三修**：①背包备份落在 `AddonPaths.docParts` 路由的 SQLite 里，磁盘无文件 → `BossInventory` 两处 `File.isFile()` 改 `AddonPaths.docExists()`，并新增 `restoreOrphans()` 启动扫描；`JoinListener` 的返还改为无条件执行。②1.21.11 + ViaVersion 客户端 1.21.4 跨版本翻译盔甲 `trim` 组件失败 → 传送时 `set_equipment` 解包失败踢人；去掉三处纹饰，新增 `BossFx.safeGear` 消毒 6 个下发点。③初章祭坛特效四修（展示物 `setAmount(1)`、10 拍空窗容忍、1 进度单位=10 游戏刻、收尾走 `finishAnimation`）。
+
+**㉒ 其他**：`TTNestedGroup` 按玩家记 `lastPage`（Slimefun `openItemGroup` 对 FlexItemGroup 丢 page 参数，字节码实证），`PlayerQuitEvent` 清理；`TTRecipe` 新增 `pRFO`（先掷 chance 再无放回抽 N，部分 Fisher-Yates，与 `chooseOne` 互斥、pRFO 优先）；`LargeStructureCompilerScript`（`Tr_dxjgbyq` 管理员）框选长方体导出 structure+mapping+block_data 到 `plugins/TangranTech/结构/`；大型结构填充棒全程反射支持 RSC 超多方块（先摆实体方块再 `buildMultiBlock` 写数据）；`plugin.yml` 新增 `tangrantech.command.base`、`tangrantech.trade.unlocked` 等节点（判定仍在 Perms Java 侧，故意不写 children）。
 
 ## 部署与协作约定
 - jar 由用户手动拷到测试服，AI 不写测试服目录。
