@@ -10,6 +10,7 @@ import com.tangran.tangrantech.native_scripts.daofa.LifeshopCatalog;
 import com.tangran.tangrantech.native_scripts.daofa.LifeshopScript;
 import com.tangran.tangrantech.native_scripts.daofa.PillsScript;
 import com.tangran.tangrantech.native_scripts.daofa.PlayerAssets;
+import com.tangran.tangrantech.native_scripts.daofa.QuestsScript;
 import com.tangran.tangrantech.native_scripts.daofa.RealmScript;
 import com.tangran.tangrantech.util.AddonPaths;
 import com.tangran.tangrantech.util.Perms;
@@ -533,6 +534,7 @@ public final class TrCommand implements CommandExecutor, TabCompleter {
             sender.sendMessage("§f/" + label + " set <玩家> stage <第几步>");
             sender.sendMessage("§f/" + label + " set <玩家> jingjie <dandao|xiulian> <等级>");
             sender.sendMessage("§f/" + label + " set <玩家> attr <属性id|名称> <数值>");
+            sender.sendMessage("§f/" + label + " set <玩家> tasks <任务id|all> §7— 中章任务进度");
             return true;
         }
         Player target = targetOrNull(sender, args[1]);
@@ -555,9 +557,12 @@ public final class TrCommand implements CommandExecutor, TabCompleter {
             case "attr" -> {
                 return setAttr(sender, target, args);
             }
+            case "tasks" -> {
+                return setTasks(sender, target, args);
+            }
             default -> {
                 sender.sendMessage("§c未知分类：§f" + args[2]);
-                sender.sendMessage("§7可用：§fyihuo / danfang / stage / jingjie / attr");
+                sender.sendMessage("§7可用：§fyihuo / danfang / stage / jingjie / attr / tasks");
                 return true;
             }
         }
@@ -751,6 +756,40 @@ public final class TrCommand implements CommandExecutor, TabCompleter {
                 + (attrName == null ? attrId : attrName) + "§a 设为 §f" + value);
         target.sendMessage("§d[境界] 管理员把你的属性 §f"
                 + (attrName == null ? attrId : attrName) + "§d 设为 §f" + value + "§d。");
+        return true;
+    }
+
+    /** /tr set <玩家> tasks <任务id|all> —— 中章任务完成进度（逐个强制完成并发奖励）。 */
+    private boolean setTasks(CommandSender sender, Player target, String[] args) {
+        String name = target.getName();
+        java.util.List<String> ids = QuestsScript.taskIds();
+        if ("all".equalsIgnoreCase(args[3])) {
+            int n = QuestsScript.completeAllTasks(target);
+            sender.sendMessage("§a已把 §e" + name + " §a的中章任务设为§f全部完成§a。"
+                    + (n > 0 ? "§7（本次新完成 " + n + " / " + ids.size() + " 项，奖励已发放）"
+                             : "§7（原本就已全部完成）"));
+            target.sendMessage("§d[中章任务] 管理员将你的任务进度设为全部完成。");
+            return true;
+        }
+        String id = null;
+        for (String t : ids) {
+            if (t.equalsIgnoreCase(args[3])) {
+                id = t;
+                break;
+            }
+        }
+        if (id == null) {
+            sender.sendMessage("§c未知任务：§f" + args[3]);
+            sender.sendMessage("§7可用：§f" + String.join("、", ids) + "§7，或 §fall");
+            return true;
+        }
+        int n = QuestsScript.completeUpTo(target, id);
+        String title = QuestsScript.taskNameOf(id);
+        sender.sendMessage("§a已把 §e" + name + " §a的中章任务进度推进到 §f" + id
+                + (title == null ? "" : "§7（" + title + "§7）")
+                + (n > 0 ? "§a，新完成 " + n + " 项（含前置），奖励已发放" : "§7（该进度早已达成）"));
+        target.sendMessage("§d[中章任务] 管理员将你的任务进度推进到 §f"
+                + (title == null ? id : title) + "§d。");
         return true;
     }
 
@@ -1120,7 +1159,7 @@ public final class TrCommand implements CommandExecutor, TabCompleter {
         if (args.length == 3) {
             String[] kinds = isGive
                     ? new String[]{"huobi", "danyao"}
-                    : new String[]{"yihuo", "danfang", "stage", "jingjie", "attr"};
+                    : new String[]{"yihuo", "danfang", "stage", "jingjie", "attr", "tasks"};
             for (String k : kinds) {
                 if (k.startsWith(cur)) out.add(k);
             }
@@ -1154,6 +1193,9 @@ public final class TrCommand implements CommandExecutor, TabCompleter {
                 }
             } else if (isSet && "attr".equals(kind)) {
                 addPrefixed(out, RealmScript.attrIds(), cur);
+            } else if (isSet && "tasks".equals(kind)) {
+                if ("all".startsWith(cur)) out.add("all");
+                addPrefixed(out, QuestsScript.taskIds(), cur);
             }
             return out;
         }

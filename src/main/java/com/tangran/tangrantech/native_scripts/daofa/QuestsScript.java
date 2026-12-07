@@ -717,6 +717,47 @@ public final class QuestsScript implements NativeLifecycleScript {
         }
     }
 
+    /** 任务展示名（含颜色码；未知 id 返回 {@code null}）。供管理指令提示与 /tr 补全用。 */
+    public static String taskNameOf(String taskId) {
+        for (TaskDef t : TASKS) {
+            if (t.id().equals(taskId)) return t.name();
+        }
+        return null;
+    }
+
+    /**
+     * 管理指令 {@code /tr set tasks}：把任务进度推进到指定任务（<b>含其全部前置</b>），
+     * 逐个走 {@link #completeTaskById} 强制完成——前置按顺序自然满足，
+     * 存档形状与奖励发放和玩家自己完成时完全一致。
+     *
+     * @param player  在线玩家（奖励要发到背包）
+     * @param taskId  目标任务 id（推进到它为止）
+     * @return 本次新完成的数量（0 = 早已全部完成到该进度）
+     */
+    public static int completeUpTo(Player player, String taskId) {
+        int index = taskIndex(taskId);
+        if (player == null || index < 0) return 0;
+        int n = 0;
+        for (int i = 0; i <= index && i < TASKS.size(); i++) {
+            if (completeTaskById(player, TASKS.get(i).id())) n++;
+        }
+        return n;
+    }
+
+    /**
+     * 管理指令 {@code /tr set tasks all}：全部任务强制完成（发奖励）。
+     *
+     * @return 本次新完成的数量（0 = 原本就全部完成）
+     */
+    public static int completeAllTasks(Player player) {
+        if (player == null) return 0;
+        int n = 0;
+        for (TaskDef t : TASKS) {
+            if (completeTaskById(player, t.id())) n++;
+        }
+        return n;
+    }
+
     /** 全部任务 id（补全 / 自检用）。 */
     public static java.util.List<String> taskIds() {
         java.util.List<String> out = new ArrayList<>();

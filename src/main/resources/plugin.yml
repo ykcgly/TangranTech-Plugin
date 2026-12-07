@@ -30,6 +30,7 @@ commands:
       /tr set <玩家> stage <第几步>                       设置升维之路并补完任务（管理员）
       /tr set <玩家> jingjie <dandao|xiulian> <等级>      设置丹道/修炼境界（管理员）
       /tr set <玩家> attr <属性|Tr_dy01~09> <数值>        设置糖帝体系属性（管理员）
+      /tr set <玩家> tasks <任务id|all>                   设置中章任务完成进度（管理员）
       /tr import [--apply] ...          从 RSC 导入玩家数据（默认只预览）
       /tr reload                        重载运行期缓存（物品 / Java 改动仍需重启）
     aliases: [tangrantech]
