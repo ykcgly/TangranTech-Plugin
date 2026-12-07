@@ -59,6 +59,79 @@ import org.bukkit.inventory.ItemStack;
  */
 public class SuperMbCore extends SlimefunItem implements InventoryBlock, EnergyNetComponent {
 
+    // ==================================================================
+    // 结构检查节流（对齐 SuperBlocks：成形后不再每 tick 全量扫）
+    // ==================================================================
+
+    /** 每核心 tick 计数（内存即可，重启归零不影响正确性）。 */
+    private static final Map<String, Integer> TICK_COUNT = new java.util.concurrent.ConcurrentHashMap<>();
+    /** 每核心成形状态：tick 里低频刷新，拉杆/脚本直接读，不再各自全量扫描。 */
+    private static final Map<String, Boolean> FORMED_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** 未成形时的重扫间隔（tick）：1 秒一次，保证投影跟手。 */
+    private static final int CHECK_UNFORMED_TICKS = 20;
+    /** 成形后的自愈间隔（tick）：25 秒一次，只为兜底。 */
+    private static final int CHECK_FORMED_TICKS = 500;
+    /** 只有玩家在这个距离内才做重扫 —— 没人看的时候扫了也没意义。 */
+    private static final double CHECK_PLAYER_RANGE = 48.0;
+
+    static String cacheKey(Block block) {
+        return block.getWorld().getName() + ":" + block.getX() + ":" + block.getY() + ":" + block.getZ();
+    }
+
+    /** 结构是否完整（读缓存，O(1)）。低频检查结果由 tick 维护。 */
+    public static boolean isFormedCached(Block block) {
+        if (block == null) return false;
+        return FORMED_CACHE.getOrDefault(cacheKey(block), false);
+    }
+
+    /** 附近 48 格内有没有玩家（纯坐标运算）。 */
+    private static boolean playerNearby(Location loc) {
+        if (loc.getWorld() == null) return false;
+        double r2 = CHECK_PLAYER_RANGE * CHECK_PLAYER_RANGE;
+        for (org.bukkit.entity.Player p : org.bukkit.Bukkit.getOnlinePlayers()) {
+            if (!p.getWorld().equals(loc.getWorld())) continue;
+            double dx = p.getLocation().getX() - loc.getX();
+            double dy = p.getLocation().getY() - loc.getY();
+            double dz = p.getLocation().getZ() - loc.getZ();
+            if (dx * dx + dy * dy + dz * dz <= r2) return true;
+        }
+        return false;
+    }
+
+    /**
+     * 节流后的结构检查：按 superblock 的策略 ——
+     * 未成形 20 tick / 成形后 500 tick 各扫一次，且只在玩家附近。
+     */
+    private void throttledCheck(Block block) {
+        String k = cacheKey(block);
+        Integer prev = TICK_COUNT.get(k);
+        boolean first = (prev == null);
+        int tc = first ? 0 : prev + 1;
+        TICK_COUNT.put(k, tc);
+
+        // 首次遇到这台核心：立刻扫一次，别让玩家放下核心后等一秒才看到投影
+        if (first) {
+            FORMED_CACHE.put(k, checkStructureOnly(block));
+            return;
+        }
+
+        boolean formed = FORMED_CACHE.getOrDefault(k, false);
+        int interval = formed ? CHECK_FORMED_TICKS : CHECK_UNFORMED_TICKS;
+        if (tc % interval != 0) return;
+        if (!playerNearby(block.getLocation())) return;
+
+        FORMED_CACHE.put(k, checkStructureOnly(block));
+    }
+
+    /** 核心被拆 / 结构变动时清掉缓存。 */
+    public static void invalidateCache(Block block) {
+        if (block == null) return;
+        String k = cacheKey(block);
+        TICK_COUNT.remove(k);
+        FORMED_CACHE.remove(k);
+    }
+
     private static final String DATA_READY = "SMB_READY";
 
     /** 写进卫星 BlockData 的「核心拥有的配方名」，逗号分隔。 */
@@ -132,8 +205,10 @@ public class SuperMbCore extends SlimefunItem implements InventoryBlock, EnergyN
                     try {
                         if (scriptOnly) {
                             // 脚本型不跑配方，但结构判定与摆放投影必须照做 ——
-                            // 否则玩家放下核心后完全看不到该在哪儿补方块
-                            SuperMbCore.this.checkStructureOnly(block);
+                            // 否则玩家放下核心后完全看不到该在哪儿补方块。
+                            // 按 superblock 的策略节流：未成形 1 秒一次、成形后 25 秒一次，
+                            // 且只在玩家 48 格内才扫（原来每 tick 无条件全量扫描，是主要开销）
+                            SuperMbCore.this.throttledCheck(block);
                             if (script != null) script.invoke("tick", block, menu);
                             return;
                         }
