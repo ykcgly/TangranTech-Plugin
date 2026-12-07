@@ -33,11 +33,22 @@ import org.bukkit.plugin.RegisteredServiceProvider;
  * （管理员可以直接用 {@code /lp user <玩家> permission set ...} 发放资格）。
  * 「管理侧」只认权限节点或 OP。</p>
  *
+ * <h2>为什么 LuckPerms 引用必须隔离在 {@link Hook} 里（v2.1.10 教训）</h2>
+ * <p>旧版把 {@code LuckPerms} / {@code Node} 直接写在本类方法体里，只在运行入口判
+ * {@code getPlugin("LuckPerms") != null} —— 这挡不住 JVM 的<b>类链接（验证）阶段</b>：
+ * 验证器解析本类方法体时就需要加载 {@code net.luckperms.api.node.Node} 等类型做类型核查，
+ * 守卫代码还没来得及执行，类加载就先抛 {@code NoClassDefFoundError} 了
+ * （实测：26.3 服未装 LuckPerms，{@code Setup.loadAll} 在 {@code Perms.init()} 处整段中断）。
+ * 旧测试服一直装着 LuckPerms，类能正常解析，这个雷才从未暴露。</p>
+ *
+ * <p>现在的结构：全部 LP 类型引用只出现在嵌套类 {@link Hook} 里，外层 {@code Perms}
+ * 的字段与方法签名<b>零 LP 类型</b>；{@link #init()} 先判插件在场，通过后才首次触碰
+ * {@code Hook}（首次调用 {@code Hook.create()} 才触发它的加载与验证）——
+ * 没装 LuckPerms 时 {@code Hook} 永不加载，NCDFE 在结构上不可能发生。</p>
+ *
  * <h2>为什么用 {@link Bukkit#getServicesManager()}</h2>
  * <p>LuckPerms 在 Bukkit 平台把 {@link LuckPerms} 注册进 ServicesManager；
- * 服务不存在说明没装 / 还没启用，此时全部走 {@link Player#hasPermission(String)}。
- * 本类对 LuckPerms 的引用都是 {@code compileOnly}，缺失时不会 NoClassDefFound ——
- * 因为入口处先判 {@code Bukkit.getPluginManager().getPlugin("LuckPerms") != null}。</p>
+ * 服务不存在说明没装 / 还没启用，此时全部走 {@link Player#hasPermission(String)}。</p>
  */
 public final class Perms {
 
@@ -53,31 +64,32 @@ public final class Perms {
     public static final String NODE_YANHUO_PREFIX = "tangrantech.yanhuo.";
     public static final String NODE_DANFANG_PREFIX = "tangrantech.danfang.";
 
-    /** LuckPerms API 句柄；null = 未安装 / 未就绪（全部回落 Bukkit）。 */
-    private static LuckPerms api;
+    /** LuckPerms 钩子；{@code null} = 未安装 / 未就绪（全部回落 Bukkit）。
+     *  volatile：判定高频读（脚本 tick / 事件），发放走异步线程写。 */
+    private static volatile Hook hook;
 
     /** 是否已 hook 到 LuckPerms。 */
     public static boolean hooked() {
-        return api != null;
+        return hook != null;
     }
 
     /** 插件启动时调用一次；没有 LuckPerms 时只记一条日志。 */
     public static void init() {
-        api = null;
+        hook = null;
         try {
             if (Bukkit.getPluginManager().getPlugin("LuckPerms") == null) {
                 TT.log("[权限] 未检测到 LuckPerms，权限判定回落 Bukkit（hasPermission / isOp）");
                 return;
             }
-            RegisteredServiceProvider<LuckPerms> reg = Bukkit.getServicesManager().getRegistration(LuckPerms.class);
-            if (reg == null || reg.getProvider() == null) {
-                TT.log("[权限] LuckPerms 已安装但 API 未就绪，本次回落 Bukkit 判定");
-                return;
-            }
-            api = reg.getProvider();
-            TT.log("[权限] 已 hook LuckPerms（节点判定走其缓存数据，含组继承与上下文）");
+            // 守卫顺序是关键：先确认插件在场，再首次触碰 Hook ——
+            // Hook 类的字段与方法签名引用 LP API 类型，类验证阶段就要解析它们，
+            // 所以「没装 LuckPerms 时绝不加载 Hook」必须在结构上保证
+            hook = Hook.create();
+            TT.log(hook != null
+                    ? "[权限] 已 hook LuckPerms（节点判定走其缓存数据，含组继承与上下文）"
+                    : "[权限] LuckPerms 已安装但 API 未就绪，本次回落 Bukkit 判定");
         } catch (Throwable t) {
-            api = null;
+            hook = null;
             TT.log("[权限] LuckPerms hook 失败，回落 Bukkit 判定: " + t);
         }
     }
@@ -89,11 +101,10 @@ public final class Perms {
     /** 是否拥有某节点（LuckPerms 走缓存数据，含继承与上下文）。 */
     public static boolean has(Player player, String node) {
         if (player == null || node == null) return false;
-        if (api != null) {
+        Hook h = hook;
+        if (h != null) {
             try {
-                PlayerAdapter<Player> adapter = api.getPlayerAdapter(Player.class);
-                CachedPermissionData data = adapter.getPermissionData(player);
-                return data.checkPermission(node).asBoolean();
+                return h.check(player, node);
             } catch (Throwable ignored) {
                 // 缓存未加载等情形 → 下面回落
             }
@@ -167,18 +178,10 @@ public final class Perms {
      */
     public static void grant(Player player, String node, boolean value) {
         if (player == null || node == null) return;
-        if (api == null) return;
+        Hook h = hook;
+        if (h == null) return;
         try {
-            api.getUserManager().modifyUser(player.getUniqueId(), (User user) -> {
-                if (value) {
-                    user.data().add(Node.builder(node).value(true).build());
-                } else {
-                    user.data().remove(Node.builder(node).value(true).build());
-                }
-            }).exceptionally(t -> {
-                TT.log("[权限] 写入节点 " + node + "（" + player.getName() + "）失败: " + t);
-                return null;
-            });
+            h.grant(player, node, value);
         } catch (Throwable t) {
             TT.log("[权限] 写入节点 " + node + " 失败: " + t);
         }
@@ -209,6 +212,52 @@ public final class Perms {
 
     /** 供 {@code /tr} 指令展示的一行状态。 */
     public static String status() {
-        return api == null ? "未 hook（回落 Bukkit hasPermission / isOp）" : "已 hook LuckPerms";
+        return hook == null ? "未 hook（回落 Bukkit hasPermission / isOp）" : "已 hook LuckPerms";
+    }
+
+    /**
+     * <b>全部</b> LuckPerms API 类型引用都隔离在本嵌套类里。
+     *
+     * <p>外层 {@code Perms} 对本类的引用只有「{@code null} 判断 + 调方法」——
+     * 本类是插件自带的类，外层验证时可以正常解析；而<b>本类自身</b>的加载与验证
+     * 被推迟到 {@link #create()} 首次调用（即 LuckPerms 确认在场之后），
+     * 此时它引用的 LP 类型一定能解析。这是 compileOnly 依赖的标准隔离范式。</p>
+     */
+    private static final class Hook {
+
+        private final LuckPerms api;
+
+        private Hook(LuckPerms api) {
+            this.api = api;
+        }
+
+        /** 只在 LuckPerms 插件确认在场时调用（见 {@link Perms#init()} 的守卫顺序）。 */
+        static Hook create() {
+            RegisteredServiceProvider<LuckPerms> reg =
+                    Bukkit.getServicesManager().getRegistration(LuckPerms.class);
+            if (reg == null || reg.getProvider() == null) return null;
+            return new Hook(reg.getProvider());
+        }
+
+        /** 走 LuckPerms 缓存数据判定（含组继承与上下文）；失败抛异常由调用方回落。 */
+        boolean check(Player player, String node) {
+            PlayerAdapter<Player> adapter = api.getPlayerAdapter(Player.class);
+            CachedPermissionData data = adapter.getPermissionData(player);
+            return data.checkPermission(node).asBoolean();
+        }
+
+        /** 异步读-改-写并落盘，不阻塞主线程。 */
+        void grant(Player player, String node, boolean value) {
+            api.getUserManager().modifyUser(player.getUniqueId(), (User user) -> {
+                if (value) {
+                    user.data().add(Node.builder(node).value(true).build());
+                } else {
+                    user.data().remove(Node.builder(node).value(true).build());
+                }
+            }).exceptionally(t -> {
+                TT.log("[权限] 写入节点 " + node + "（" + player.getName() + "）失败: " + t);
+                return null;
+            });
+        }
     }
 }

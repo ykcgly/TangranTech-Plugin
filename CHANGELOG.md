@@ -8,6 +8,51 @@
 
 ---
 
+## 2.1.10 — 2026-12-08
+
+**主题：修复未装 LuckPerms 时整段加载中断（26.3 服首装实测暴露）。**
+
+### 现象
+
+未安装 LuckPerms 的服务器上，插件在加载阶段直接异常中断：
+
+```
+NoClassDefFoundError: net/luckperms/api/node/Node
+    at ...load.Setup.loadAll(Setup.java:34)
+```
+
+`Setup.loadAll` 后面的全部内容（脚本注册、物品、机器、结构、GEO……）都没有执行。
+
+### 根因
+
+`util/Perms.java` 的 javadoc 里有一条错误断言：「引用都是 compileOnly，入口先判
+`getPlugin("LuckPerms") != null`，缺失时不会 NoClassDefFound」。这条守卫写在
+`init()` 方法**内部**，但 JVM 加载 `Perms` 类的**链接（验证）阶段**就要解析方法体里
+引用的类型——`grant()` 里的 `Node.builder(...)` 让验证器必须加载
+`net.luckperms.api.node.Node`，守卫根本没机会执行。
+
+旧测试服一直装着 LuckPerms，类能正常解析，这颗雷从未暴露；26.3 新服没装 LuckPerms，
+立刻引爆。**与 26.3 本身无关，1.21.x 未装 LuckPerms 的服同样会炸。**
+
+### 修复：钩子类隔离（compileOnly 依赖的标准范式）
+
+- 全部 LuckPerms API 类型引用挪进嵌套类 `Perms$Hook`（`create / check / grant`）；
+- 外层 `Perms` 的字段与方法签名**零 LP 类型**，`init()` 先判插件在场，
+  通过后才首次触碰 `Hook`（首次调用才触发它的加载与验证）；
+- 没装 LuckPerms 时 `Hook` 永不加载，NCDFE 在结构上不可能发生。
+
+产物级验证：`javap` 常量池核对——`Perms.class` 对 `net/luckperms` 的类引用为 **0**
+（仅剩 `getPlugin("LuckPerms")` 用的字符串常量，解析字符串不触发类加载），
+83 处类引用全部在 `Hook.class` 内。
+
+### 兼容性
+
+- 判定与发放行为完全等价（`has / hasAny / inGroup / admin / compiler / arenaBypass /
+  grant` 签名未变，调用方零改动）；
+- 1.21.x 与 26.3 均适用；装了 LuckPerms 的服行为不变，启动日志不变。
+
+---
+
 ## 2.1.9 — 2026-12-08
 
 **主题：大型结构（super_mb_machine）的朝向系统重做 + 判定规则放宽。**
