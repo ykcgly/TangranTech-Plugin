@@ -2,6 +2,7 @@ package com.tangran.tangrantech.machines.supermb;
 
 import com.tangran.tangrantech.TT;
 import com.tangran.tangrantech.machines.TTSuperMultiBlockMachine;
+import com.tangran.tangrantech.machines.superblock.SuperBlocks;
 import com.tangran.tangrantech.machines.superblock.SuperStructure;
 import io.github.thebusybiscuit.slimefun4.api.items.ItemGroup;
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
@@ -57,7 +58,19 @@ import org.bukkit.inventory.ItemStack;
  * <p>{@code seconds} 记在方块 BlockData 的 {@code SMB_READY}（毫秒时间戳）里，
  * 到点前不重复出货，避免一 tick 刷一炉。</p>
  */
-public class SuperMbCore extends SlimefunItem implements InventoryBlock, EnergyNetComponent {
+public class SuperMbCore extends SlimefunItem implements InventoryBlock, EnergyNetComponent,
+        com.tangran.tangrantech.machines.superblock.SuperBlocks.StructureHandle {
+
+    /**
+     * 投影引擎行为开关（结构合并到 SuperBlocks 后的等效集）：
+     * 不拦截右键（核心右键仍走 Slimefun 菜单链路，卫星右键由自己的 BlockUseHandler 接管）、
+     * 不广播成形/破坏（保留原 hintClosePreview 专属提示），投影与缺块提示照常。
+     */
+    private static final TTSuperMultiBlockMachine.SuperFlags PROJ_FLAGS =
+            new TTSuperMultiBlockMachine.SuperFlags(true, false, false, false, false, false);
+
+    /** 一台卫星的结构：它的核心世界坐标 + 结构模型（原 SmbPreview.SatellitePiece，随投影合并内移）。 */
+    public record SatellitePiece(Location coreLocation, SuperStructure model) {}
 
     // ==================================================================
     // 结构检查节流（对齐 SuperBlocks：成形后不再每 tick 全量扫）
@@ -308,7 +321,7 @@ public class SuperMbCore extends SlimefunItem implements InventoryBlock, EnergyN
                 } catch (Throwable ignored) {
                     // 脚本层没加载也不影响拆除
                 }
-                SmbPreview.cleanup(event.getBlock());
+                SuperBlocks.destroyAt(event.getBlock().getLocation());
                 collectDrops(event.getBlock(), drops);
             }
         });
@@ -461,31 +474,52 @@ public class SuperMbCore extends SlimefunItem implements InventoryBlock, EnergyN
     }
 
     public boolean checkStructureOnly(Block block) {
-        boolean selfFormed = structureModel == null || structureModel.isEmpty()
-                || structureModel.isFormed(block.getLocation(),
-                        SuperStructure.dirOf(block.getLocation()));
-        boolean satsFormed = satellitesFormed(block);
-
-        if (selfFormed && satsFormed) {
-            SmbPreview.cleanup(block);
-        } else {
-            // 主体成形后只画卫星部分，让玩家继续把卫星补完；
-            // 主体没成形就主体 + 卫星一起画
-            SmbPreview.show(block, selfFormed ? null : structureModel, satellitePieces(block));
-            if (selfFormed) {
-                hintClosePreview(block);
+        // 卫星先放的场合会以卫星为核心档过一份独立投影实例；主体建档前先让它让位——
+        // 其格子由本主体的 Inst 接管，否则 MONITOR 重叠会让主体永远无法建档。
+        if (!com.tangran.tangrantech.machines.superblock.SuperBlocks.hasInstance(block.getLocation())) {
+            for (SuperMbSlot slot : slots.values()) {
+                try {
+                    var dir = structureModel == null ? null
+                            : structureModel.effective(SuperStructure.dirOf(block.getLocation()));
+                    Location satLoc = dir == null ? null : slot.resolve(block.getLocation(), dir);
+                    if (satLoc != null) {
+                        com.tangran.tangrantech.machines.superblock.SuperBlocks.destroyAt(satLoc);
+                    }
+                } catch (Throwable ignored) {
+                    // 建档路径失败不影响判定
+                }
             }
         }
 
+        // 建档 + 周期自愈（内部节流与 48 格玩家判定），投影/发光/切层全走统一引擎
+        com.tangran.tangrantech.machines.superblock.SuperBlocks.onMachineTick(this, block);
+        boolean formed = com.tangran.tangrantech.machines.superblock.SuperBlocks.isFormed(block.getLocation());
+
+        // 主体已成形、卫星还没齐 → 提示玩家可以用 Shift+右键关掉剩余投影
+        if (!formed && isSelfFormed(block)) {
+            hintClosePreview(block);
+        }
+
         // 只要整体有任何一格不对，糖力进度条就该消失（钟上那行字属于机器状态）
-        if (!selfFormed || !satsFormed) {
+        if (!formed) {
             try {
                 com.tangran.tangrantech.native_scripts.portal.StressSystem.cleanup(block);
             } catch (Throwable ignored) {
                 // 脚本层没加载
             }
         }
-        return selfFormed && satsFormed;
+        return formed;
+    }
+
+    /** 主体自身结构是否成形（不含卫星；仅提示文案用）。 */
+    private boolean isSelfFormed(Block block) {
+        try {
+            return structureModel == null || structureModel.isEmpty()
+                    || structureModel.isFormed(block.getLocation(),
+                            SuperStructure.dirOf(block.getLocation()));
+        } catch (Throwable t) {
+            return false;
+        }
     }
 
     /** 主体已成形、卫星还没齐 → 提示玩家可以用 Shift+右键关掉剩余投影。 */
@@ -544,16 +578,16 @@ public class SuperMbCore extends SlimefunItem implements InventoryBlock, EnergyN
      * <p>卫星<b>还没放置</b>时也要能画 —— 从卫星物品原型（{@code TT.sfItem(id)}）
      * 拿它的 structure，玩家才知道「这里该摆一台什么样的机器」。</p>
      */
-    private List<SmbPreview.SatellitePiece> satellitePieces(Block core) {
+    private List<SatellitePiece> satellitePieces(Location coreLoc) {
         if (slots.isEmpty()) return java.util.Collections.emptyList();
-        List<SmbPreview.SatellitePiece> out = new ArrayList<>();
+        List<SatellitePiece> out = new ArrayList<>();
         // 槽位 offset 也是「基准朝向下」写的，必须和结构坐标用同一套换算
-        var dir = structureModel.effective(SuperStructure.dirOf(core.getLocation()));
+        var dir = structureModel.effective(SuperStructure.dirOf(coreLoc));
         for (SuperMbSlot slot : slots.values()) {
-            Location satLoc = slot.resolve(core.getLocation(), dir);
+            Location satLoc = slot.resolve(coreLoc, dir);
             if (satLoc == null || satLoc.getWorld() == null) continue;
             // 把这台卫星绑到本主体：卫星的朝向从此只认主体，不管玩家怎么放
-            SuperMbRegistry.bindSatellite(satLoc, core.getLocation());
+            SuperMbRegistry.bindSatellite(satLoc, coreLoc);
             SuperStructure model = null;
             try {
                 var sf = TT.sfItem(slot.satelliteId());
@@ -561,11 +595,52 @@ public class SuperMbCore extends SlimefunItem implements InventoryBlock, EnergyN
                     model = proto.getStructureModel();
                 }
             } catch (Throwable ignored) {
-                // 卫星原型取不到就跳过
+                // 卫星原型拿不到就跳过这台
             }
             if (model != null && !model.isEmpty()) {
-                out.add(new SmbPreview.SatellitePiece(satLoc, model));
+                out.add(new SatellitePiece(satLoc, model));
             }
+        }
+        return out;
+    }
+
+    // ------------------------------------------------------------------
+    // SuperBlocks.StructureHandle：投影引擎的机器适配（主结构 + 卫星结构一并并入）
+    // ------------------------------------------------------------------
+
+    @Override
+    public String id() { return getId(); }
+
+    @Override
+    public String displayName() { return getItemName(); }
+
+    @Override
+    public org.bukkit.Material coreMaterial() { return getItem().getType(); }
+
+    @Override
+    public TTSuperMultiBlockMachine.SuperFlags flags() { return PROJ_FLAGS; }
+
+    @Override
+    public SuperStructure model() { return structureModel; }
+
+    @Override
+    public List<SuperStructure.Cell> cells(Location core, SuperBlocks.Dir dir) {
+        List<SuperStructure.Cell> out = new ArrayList<>();
+        // 主结构（主体核心格排除——玩家脚下已在位）
+        if (structureModel != null && !structureModel.isEmpty()) {
+            for (SuperStructure.Cell c : structureModel.scanCells(core, dir)) {
+                if (c.core()) continue;
+                out.add(c);
+            }
+        }
+        // 卫星结构并入：卫星的核心格要保留——它还没放的时候玩家必须能看到该摆哪儿。
+        // 卫星的**位置**（piece.coreLocation）已由主体 dir 旋转 offset 算好，
+        // 但卫星**自身的结构**必须用它自己的朝向展开（绑定后=主体朝向，单独调过也不出错）。
+        for (SatellitePiece piece : satellitePieces(core)) {
+            if (piece.model() == null || piece.model().isEmpty()) continue;
+            if (piece.coreLocation() == null || piece.coreLocation().getWorld() == null) continue;
+            var satDir = SuperMbRegistry.effectiveDir(piece.coreLocation());
+            out.addAll(piece.model().scanCells(piece.coreLocation(), satDir));
         }
         return out;
     }

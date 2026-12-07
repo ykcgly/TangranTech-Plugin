@@ -16,7 +16,8 @@ import org.bukkit.entity.BlockDisplay;
 import org.bukkit.entity.Display;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.EntityType;
-import org.bukkit.entity.ItemDisplay;
+import org.bukkit.entity.TextDisplay;
+import java.util.ArrayList;
 import org.bukkit.entity.Player;
 import org.bukkit.scoreboard.Scoreboard;
 import org.bukkit.scoreboard.Team;
@@ -37,10 +38,9 @@ import org.bukkit.event.block.LeavesDecayEvent;
 import org.bukkit.event.block.TNTPrimeEvent;
 import org.bukkit.event.entity.EntityExplodeEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
-import org.bukkit.inventory.ItemStack;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.util.Transformation;
-import org.joml.AxisAngle4f;
+import org.joml.Quaternionf;
 import org.joml.Vector3f;
 
 import java.util.List;
@@ -139,12 +139,47 @@ public final class SuperBlocks implements Listener {
     // 实例
     // ==================================================================
 
+    /**
+     * 投影引擎的结构提供者：老 4 台配方机器（{@link TTSuperMultiBlockMachine}）与
+     * 开凿者复合结构（{@code SuperMbCore}）各自的适配器。
+     *
+     * <p>两套多方块原本各有一份投影实现（{@code SuperBlocks} / {@code SmbPreview}），
+     * 合并后引擎只认本接口——实现方负责把自己的结构展开成「世界坐标 → 格」清单
+     * （含卫星等附属结构），渲染、逐格检测、层切换、发光、收养与清扫全部走引擎统一管线。</p>
+     */
+    public interface StructureHandle {
+
+        /** 机器 id（{@code sweepDeadCores} 判核心归属用）。 */
+        String id();
+
+        /** 展示名（成形 / 破坏广播用）。 */
+        String displayName();
+
+        /** 核心方块的材质（{@code sweepDeadCores} 的「核心被换成别的方块」判定）。 */
+        Material coreMaterial();
+
+        /** 行为开关。开凿者给等效默认（不拦截右键、不广播，投影与提示照常）。 */
+        TTSuperMultiBlockMachine.SuperFlags flags();
+
+        /** 主结构模型（残缺提示与诊断日志用；无结构段返回 {@code null}）。 */
+        SuperStructure model();
+
+        /**
+         * 展开全部结构格（世界坐标，含渲染数据）。
+         *
+         * <p>约定：<b>主体核心格不含</b>（玩家脚下已在位）；附属结构（如开凿者的卫星）
+         * 的<b>核心格要含</b>——它还没放的时候玩家必须能看到该摆哪儿。
+         * {@code ok()} 快照仅作参考，逐格判定以 {@code matchesBlock} 现算为准。</p>
+         */
+        java.util.List<SuperStructure.Cell> cells(Location core, SuperBlocks.Dir dir);
+    }
+
     static final class Inst {
-        final TTSuperMultiBlockMachine machine;
+        final StructureHandle handle;
         final Location core;
         final Dir dir;
-        /** 旋转后的结构格：偏移 → 期望物品（核心本身不在其中，对齐 RSC blockParts）。 */
-        final Map<Off, TTSuperMultiBlockMachine.Expect> cells;
+        /** 世界坐标 → 格（含渲染数据与核心标记；主核心格不在其中）。 */
+        final Map<Location, SuperStructure.Cell> cells;
         final Set<Location> cellLocs;
         /** 各显示层的绝对 Y（升序）。 */
         final int[] layerYs;
@@ -152,23 +187,27 @@ public final class SuperBlocks implements Listener {
         volatile boolean formed;
         /** 当前显示层下标；{@link #DISPLAY_ALL} 表示全部层可见。 */
         volatile int layerIndex;
-        final Map<Location, Display> projectiles = new ConcurrentHashMap<>();
+        /** 每格的投影实体组（BlockDisplay + 悬浮文字 TextDisplay）。 */
+        final Map<Location, List<Entity>> projectiles = new ConcurrentHashMap<>();
         int tickCount;
         int rescanCount;
 
-        Inst(TTSuperMultiBlockMachine machine, Location core, Dir dir, Map<Off, TTSuperMultiBlockMachine.Expect> cells) {
-            this.machine = machine;
+        Inst(StructureHandle handle, Location core, Dir dir, java.util.List<SuperStructure.Cell> cellList) {
+            this.handle = handle;
             this.core = core;
             this.dir = dir;
-            this.cells = cells;
+            Map<Location, SuperStructure.Cell> map = new java.util.LinkedHashMap<>();
             Set<Location> locs = new CopyOnWriteArraySet<>();
             Set<Integer> ys = new java.util.TreeSet<>();
             World w = core.getWorld();
-            for (Off o : cells.keySet()) {
-                Location l = new Location(w, core.getX() + o.x(), core.getY() + o.y(), core.getZ() + o.z());
+            for (SuperStructure.Cell c : cellList) {
+                if (c == null || c.location() == null) continue;
+                Location l = c.location();
+                map.put(l, c);
                 locs.add(l);
                 ys.add(l.getBlockY());
             }
+            this.cells = map;
             this.cellLocs = locs;
             int[] arr = new int[ys.size()];
             int i = 0;
@@ -202,7 +241,6 @@ public final class SuperBlocks implements Listener {
 
     /** 「全部层可见」（对齐 RSC DISPLAY_ALL = -999）。 */
     private static final int DISPLAY_ALL = -999;
-    private static final float DISPLAY_SCALE = 0.8f;
     private static NamespacedKey DISPLAY_KEY;
     private static volatile boolean registered;
 
@@ -252,10 +290,11 @@ public final class SuperBlocks implements Listener {
      */
     public static void shutdown() {
         for (Inst inst : new java.util.ArrayList<>(CORE.values())) {
-            for (Map.Entry<Location, Display> en : inst.projectiles.entrySet()) {
-                Display d = en.getValue();
-                clearGlowTeam(d);
-                if (d != null && d.isValid()) d.remove();
+            for (List<Entity> group : inst.projectiles.values()) {
+                for (Entity d : group) {
+                    clearGlowTeam(d);
+                    if (d != null && d.isValid()) d.remove();
+                }
             }
             inst.projectiles.clear();
         }
@@ -276,13 +315,13 @@ public final class SuperBlocks implements Listener {
     }
 
     /** 机器 tick 入口：首刻建档 + 周期自愈（对齐 RSC tick 的自愈逻辑并加强）。 */
-    public static void onMachineTick(TTSuperMultiBlockMachine machine, Block core) {
+    public static void onMachineTick(StructureHandle handle, Block core) {
         Location loc = core.getLocation();
         Inst inst = CORE.get(loc);
         if (inst == null) {
             // 对齐 RSC：firstTicks 成功添加才尝试启动；启动失败（结构重叠）不再自动重试，
             // 拆掉重放才会重来（destroy 会从 FIRST_TICKS 移除）
-            if (FIRST_TICKS.add(loc)) tryStart(machine, loc);
+            if (FIRST_TICKS.add(loc)) tryStart(handle, loc);
             return;
         }
         inst.tickCount++;
@@ -317,6 +356,11 @@ public final class SuperBlocks implements Listener {
         return inst != null && inst.formed;
     }
 
+    /** 该位置是否已存在投影实例（复合结构判断卫星独立实例是否需要让位）。 */
+    public static boolean hasInstance(Location core) {
+        return CORE.containsKey(core);
+    }
+
     /** 核心被破坏（机器的 BlockBreakHandler 调用）：销毁实例与投影。 */
     public static void destroyAt(Location core) {
         Inst inst = CORE.remove(core);
@@ -327,11 +371,11 @@ public final class SuperBlocks implements Listener {
     // 生命周期
     // ==================================================================
 
-    private static void tryStart(TTSuperMultiBlockMachine machine, Location core) {
+    private static void tryStart(StructureHandle handle, Location core) {
         // 朝向读取统一收口到 SuperStructure.dirOf（机器类的 isFormed/scanCells 也读它，口径一致）
         Dir dir = SuperStructure.dirOf(core);
 
-        Inst inst = buildInst(machine, core, dir);
+        Inst inst = buildInst(handle, core, dir);
         if (inst == null) return;
 
         // 注册 + 初始扫描必须在主线程：机器 tick 在异步线程触发本方法，异步读方块
@@ -342,7 +386,7 @@ public final class SuperBlocks implements Listener {
             // 重叠检测：任一结构格已被别的实例占用 → 拒绝（对齐 RSC startSuperMultiBlock）
             for (Location l : inst.cellLocs) {
                 if (MONITOR.containsKey(l)) {
-                    if (machine.flags().defaultNotice()) {
+                    if (handle.flags().defaultNotice()) {
                         notice(core, p -> p.sendMessage("§c附近存在其他多方块阻碍，无法搭建该多方块，请拆除后重试。"));
                     }
                     return;
@@ -361,12 +405,12 @@ public final class SuperBlocks implements Listener {
             if (inst.formed) {
                 noticeFormed(inst);
             } else {
-                if (machine.flags().defaultNotice()) {
-                    String click = machine.flags().noMenuWhenNotFormed() ? "右键" : "左键";
-                    notice(core, p -> p.sendMessage("§a你已放置 " + machine.getItemName()
+                if (handle.flags().defaultNotice()) {
+                    String click = handle.flags().noMenuWhenNotFormed() ? "右键" : "左键";
+                    notice(core, p -> p.sendMessage("§a你已放置 " + handle.displayName()
                             + ". §a" + click + " 或 Shift+" + click + "以切换投影层."));
                 }
-                if (machine.flags().displayProjectiles()) {
+                if (handle.flags().displayProjectiles()) {
                     spawnProjectiles(inst);
                 } else {
                     removeProjectiles(inst);
@@ -376,18 +420,18 @@ public final class SuperBlocks implements Listener {
     }
 
     /**
-     * 从机器注册期编译好的 {@link SuperStructure} 坐标表构建旋转后的实例。
+     * 从实现方展开好的结构格清单构建实例。
      *
      * <p>原先这里每次建档都要重新遍历一遍「层 → 行 → 列」字符矩阵并查 mapping，
      * 与 {@code TTSuperMultiBlockMachine.isFormed/scanCells} 各自维护一套坐标公式；
-     * 现在三处统一消费同一张坐标表（旋转、核心排除、通配格规则全在构造器里定死）。</p>
+     * 现在统一消费 {@link StructureHandle#cells}（老机器=主结构，开凿者=主结构+卫星）。</p>
      */
-    private static Inst buildInst(TTSuperMultiBlockMachine machine, Location core, Dir dir) {
-        SuperStructure model = machine.structureModel();
+    private static Inst buildInst(StructureHandle handle, Location core, Dir dir) {
+        SuperStructure model = handle.model();
         if (model == null || model.isEmpty()) return null;
-        Map<Off, TTSuperMultiBlockMachine.Expect> cells = model.cells(dir);
-        if (cells.isEmpty()) return null;
-        return new Inst(machine, core, dir, cells);
+        java.util.List<SuperStructure.Cell> cells = handle.cells(core, dir);
+        if (cells == null || cells.isEmpty()) return null;
+        return new Inst(handle, core, dir, cells);
     }
 
     private static void destroy(Inst inst) {
@@ -436,8 +480,8 @@ public final class SuperBlocks implements Listener {
             String id = com.tangran.tangrantech.native_scripts.SlimefunBridge.blockId(core.getBlock());
             // id 读不到时不能直接判定「核心没了」——BlockStorage 缓存未命中也会返回 null。
             // 只有「明确是别的方块」或「id 为空且方块材质也换了」才销毁，避免每 30 秒误重建。
-            boolean replaced = id != null && !id.equalsIgnoreCase(inst.machine.getId());
-            boolean gone = id == null && core.getBlock().getType() != inst.machine.getItem().getType();
+            boolean replaced = id != null && !id.equalsIgnoreCase(inst.handle.id());
+            boolean gone = id == null && core.getBlock().getType() != inst.handle.coreMaterial();
             if (replaced || gone) destroy(inst);
         }
     }
@@ -464,7 +508,7 @@ public final class SuperBlocks implements Listener {
                 && inst.layerIndex >= 0 && inst.layerIndex < inst.layerYs.length) {
             int layerY = inst.layerYs[inst.layerIndex];
             if (inst.isLayerFormed(layerY) && switchToUnformedLayer(inst)
-                    && inst.machine.flags().defaultNotice()) {
+                    && inst.handle.flags().defaultNotice()) {
                 notice(loc, p -> p.sendMessage("§c已搭建完成 y=" + layerY));
             }
         }
@@ -472,15 +516,15 @@ public final class SuperBlocks implements Listener {
         if (before && !now) {
             // 结构被破坏：广播 + 销毁实例；下一刻 firstTick 会重新建档（投影重现、缺失格发光）
             inst.formed = false;
-            if (inst.machine.flags().defaultNotice()) {
-                notice(loc, p -> p.sendMessage("§c" + inst.machine.getItemName() + "§c已被破坏!"));
+            if (inst.handle.flags().defaultNotice()) {
+                notice(loc, p -> p.sendMessage("§c" + inst.handle.displayName() + "§c已被破坏!"));
             }
             destroy(inst);
         } else if (!before && now) {
             inst.formed = true;
             noticeFormed(inst);
             TTStructureMissingHint.clear(inst.core);   // 齐了就撤掉红色缺块提示
-            if (inst.machine.flags().displayProjectiles()) removeProjectiles(inst);
+            if (inst.handle.flags().displayProjectiles()) removeProjectiles(inst);
         }
     }
 
@@ -519,13 +563,13 @@ public final class SuperBlocks implements Listener {
                     // 比只报「N/M 格就位」更利于排查（低频：约每 200 tick 一次）
                     String first = "无";
                     try {
-                        SuperStructure.StructureCheck chk = inst.machine.structureModel()
+                        SuperStructure.StructureCheck chk = inst.handle.model()
                                 .checkStructure(inst.core, inst.dir);
                         if (!chk.errors().isEmpty()) first = chk.errors().get(0);
                     } catch (Throwable ignored) {
                         // 诊断信息拿不到不影响主流程
                     }
-                    TT.log("[超多方块] " + inst.machine.getId() + " @"
+                    TT.log("[超多方块] " + inst.handle.id() + " @"
                             + inst.core.getBlockX() + "," + inst.core.getBlockY() + "," + inst.core.getBlockZ()
                             + " 仍未成形: " + inst.correct.size() + "/" + inst.cellLocs.size()
                             + " 格就位（发光方块为缺失格）; 首处缺失: " + first);
@@ -536,10 +580,10 @@ public final class SuperBlocks implements Listener {
             if (now) {
                 noticeFormed(inst);
                 TTStructureMissingHint.clear(inst.core);
-                if (inst.machine.flags().displayProjectiles()) removeProjectiles(inst);
+                if (inst.handle.flags().displayProjectiles()) removeProjectiles(inst);
             } else {
-                if (inst.machine.flags().defaultNotice()) {
-                    notice(inst.core, p -> p.sendMessage("§c" + inst.machine.getItemName() + "§c已被破坏!"));
+                if (inst.handle.flags().defaultNotice()) {
+                    notice(inst.core, p -> p.sendMessage("§c" + inst.handle.displayName() + "§c已被破坏!"));
                 }
                 destroy(inst);
             }
@@ -548,13 +592,10 @@ public final class SuperBlocks implements Listener {
 
     /** 单格比对：与 {@link TTSuperMultiBlockMachine} 的匹配规则一致（粘液按 id、原版按材质）。 */
     private static boolean cellMatches(Inst inst, Location loc) {
-        Off key = new Off(
-                loc.getBlockX() - inst.core.getBlockX(),
-                loc.getBlockY() - inst.core.getBlockY(),
-                loc.getBlockZ() - inst.core.getBlockZ());
-        TTSuperMultiBlockMachine.Expect expect = inst.cells.get(key);
-        if (expect == null) return false;
-        return TTSuperMultiBlockMachine.matchesBlock(loc.getBlock(), expect);
+        SuperStructure.Cell cell = inst.cells.get(loc);
+        if (cell == null) return false;
+        return TTSuperMultiBlockMachine.matchesBlock(loc.getBlock(),
+                new TTSuperMultiBlockMachine.Expect(cell.wantMaterial(), cell.expectSfId()));
     }
 
     // ==================================================================
@@ -588,14 +629,15 @@ public final class SuperBlocks implements Listener {
         boolean holdingBlock = tp.isBlock() && !tp.isAir();
         if (holdingBlock && p.isSneaking()) return;   // 玩家要放方块，放行
 
-        TTSuperMultiBlockMachine.SuperFlags flags = inst.machine.flags();
+        TTSuperMultiBlockMachine.SuperFlags flags = inst.handle.flags();
         boolean formed = inst.formed;
 
         // 口木同款缺块提示：右键未成形的核心 → 一次性标出全部缺失格（红色发光 + 名称牌
         // + 聊天栏绝对坐标），放对方块自动消失。放在切层分支之前，保证无论是否切层都会执行。
-        if (clickedCore && !formed && inst.machine.structureModel() != null) {
+        // 开凿者走同一入口（StructureHandle 统一后，右键未成形核心一律出提示）。
+        if (clickedCore && !formed && inst.handle.model() != null) {
             TTStructureMissingHint.showMissing(p, inst.core,
-                    inst.machine.structureModel().collectMissing(inst.core, inst.dir));
+                    inst.handle.model().collectMissing(inst.core, inst.dir));
         }
 
         // 未成形 + 点核心 + 允许换层：右键（noMenuWhenNotFormed 时）切换投影层；潜行=向下
@@ -649,43 +691,40 @@ public final class SuperBlocks implements Listener {
 
     private static void setLayer(Inst inst, int index) {
         inst.layerIndex = index;
-        if (!inst.machine.flags().displayProjectiles()) return;
-        for (Map.Entry<Location, Display> en : inst.projectiles.entrySet()) {
-            Display d = en.getValue();
-            if (d == null || !d.isValid()) continue;
+        if (!inst.handle.flags().displayProjectiles()) return;
+        for (Map.Entry<Location, List<Entity>> en : inst.projectiles.entrySet()) {
             boolean visible = index == DISPLAY_ALL
                     || (index >= 0 && index < inst.layerYs.length
                         && en.getKey().getBlockY() == inst.layerYs[index]);
-            d.setTransformation(visible ? visibleTransformation(d) : invisibleTransformation());
+            for (Entity e : en.getValue()) {
+                if (!(e instanceof Display d) || !d.isValid()) continue;
+                d.setTransformation(visible ? visibleTransformation(d) : invisibleTransformation());
+            }
         }
     }
 
     // ==================================================================
-    // 投影（对齐 RSC addProjectiles / removeProjectiles / checkProjectiles）
+    // 投影（对齐 RSC addProjectiles / removeProjectiles / checkProjectiles；
+    // 渲染风格统一为原 SmbPreview 同款：精确 BlockData + 每格悬浮文字 + 增量更新）
     // ==================================================================
 
-    private static Transformation defaultTransformation() {
-        float offset = (1.0f - DISPLAY_SCALE) / 2f;
-        return new Transformation(new Vector3f(offset, offset, offset),
-                new AxisAngle4f(0, 0, 0, 0), new Vector3f(DISPLAY_SCALE, DISPLAY_SCALE, DISPLAY_SCALE),
-                new AxisAngle4f(0, 0, 0, 0));
-    }
+    /** 方块投影：原点内缩 0.01、缩放 0.98 —— BlockDisplay 原点就在实体坐标上，不能再 +0.5。 */
+    private static final Transformation BLOCK_TRANSFORMATION = new Transformation(
+            new Vector3f(0.01f, 0.01f, 0.01f), new Quaternionf(),
+            new Vector3f(0.98f, 0.98f, 0.98f), new Quaternionf());
 
-    /**
-     * 物品投影（水桶等贴图）的可见变换。
-     *
-     * <p>物品贴图本身只有约四分之一格大，按方块的 0.8 缩放几乎看不见；这里放大到 1.5 倍
-     * （约 0.4 格）且不做平移，保证「一格内一个显眼的水桶」又不至于突出到相邻格子。</p>
-     */
-    private static Transformation itemTransformation() {
-        return new Transformation(new Vector3f(0, 0, 0),
-                new AxisAngle4f(0, 0, 0, 0), new Vector3f(1.5f, 1.5f, 1.5f),
-                new AxisAngle4f(0, 0, 0, 0));
-    }
+    /** 悬浮文字：无变换（位置在生成时已抬高到方块上方）。 */
+    private static final Transformation TEXT_TRANSFORMATION = new Transformation(
+            new Vector3f(0, 0, 0), new Quaternionf(),
+            new Vector3f(1, 1, 1), new Quaternionf());
 
     private static Transformation invisibleTransformation() {
-        return new Transformation(new Vector3f(0, 0, 0), new AxisAngle4f(0, 0, 0, 0),
-                new Vector3f(0, 0, 0), new AxisAngle4f(0, 0, 0, 0));
+        return new Transformation(new Vector3f(0, 0, 0), new Quaternionf(),
+                new Vector3f(0, 0, 0), new Quaternionf());
+    }
+
+    private static Transformation visibleTransformation(Entity d) {
+        return (d instanceof BlockDisplay) ? BLOCK_TRANSFORMATION : TEXT_TRANSFORMATION;
     }
 
     private static void spawnProjectiles(Inst inst) {
@@ -696,21 +735,23 @@ public final class SuperBlocks implements Listener {
     private static void spawnProjectilesSync(Inst inst) {
         World w = inst.core.getWorld();
         for (Location l : inst.cellLocs) {
-            TTSuperMultiBlockMachine.Expect expect = expectOf(inst, l);
-            if (expect == null) continue;
+            SuperStructure.Cell cell = inst.cells.get(l);
+            if (cell == null) continue;
 
             // 档案建立时已经摆好的格子不需要投影（对齐「放对了投影就消失」）
             if (inst.correct.contains(l)) continue;
 
             // 重启后世界里的旧投影还活着——按 PDC 收养，避免重复生成（对齐 RSC addProjectile 收养分支）
-            Display existing = findAdoptable(w, l);
-            Display d = (existing != null) ? existing : createDisplay(w, l, expect);
-            if (d == null) continue;
-            inst.projectiles.put(l, d);
-            applyLayerVisibility(inst, l, d);
-            applyGlow(d, isWrongBlock(l));
+            List<Entity> existing = findAdoptable(w, l);
+            List<Entity> group = (existing != null) ? existing : createCellDisplays(w, l, cell);
+            if (group == null || group.isEmpty()) continue;
+            inst.projectiles.put(l, group);
+            for (Entity d : group) {
+                applyLayerVisibility(inst, l, d);
+                applyGlow(d, l);
+            }
         }
-        // 初始只显示核心所在层（对齐 RSC addProjectiles 末尾）
+        // 初始只显示核心所在层（对齐 RSC addProjectiles 末尾；逐层搭建 + autoSwitchLayer 依赖它）
         int coreIdx = 0;
         for (int i = 0; i < inst.layerYs.length; i++) {
             if (inst.layerYs[i] == inst.core.getBlockY()) { coreIdx = i; break; }
@@ -722,42 +763,83 @@ public final class SuperBlocks implements Listener {
         }
     }
 
-    /** 该格的期望（旋转后的结构表）；不在结构里返回 null。 */
-    private static TTSuperMultiBlockMachine.Expect expectOf(Inst inst, Location loc) {
-        return inst.cells.get(new Off(
-                loc.getBlockX() - inst.core.getBlockX(),
-                loc.getBlockY() - inst.core.getBlockY(),
-                loc.getBlockZ() - inst.core.getBlockZ()));
+    /** 按格创建投影实体组：精确 BlockData 的半透明方块 + 「该放什么」悬浮文字。 */
+    private static List<Entity> createCellDisplays(World w, Location l, SuperStructure.Cell cell) {
+        List<Entity> out = new ArrayList<>(2);
+        Material mat = cell.wantMaterial();
+        if (mat == null || !mat.isBlock()) return out;
+
+        // 投影用「期望方块的完整状态」渲染：上半砖 / 下半砖、楼梯朝向、漏斗方向一眼可见
+        org.bukkit.block.data.BlockData data;
+        try {
+            String want = cell.wantBlockData();
+            data = (want != null && !want.isBlank())
+                    ? Bukkit.createBlockData(want) : mat.createBlockData();
+        } catch (Throwable t) {
+            data = mat.createBlockData();
+        }
+        org.bukkit.block.data.BlockData finalData = data;
+
+        try {
+            BlockDisplay d = w.spawn(l.clone(), BlockDisplay.class, e -> {
+                e.setBlock(finalData);
+                e.setViewRange(0.6f);
+            });
+            applyCommonDisplayFlags(d);
+            d.setTransformation(BLOCK_TRANSFORMATION);
+            out.add(d);
+        } catch (Throwable t) {
+            TT.log("[超多方块] 投影方块生成失败 " + l + ": " + t);
+            return out;
+        }
+
+        // 悬浮文字：该格该放什么方块（粘液物品名 / 中文材质名），省得玩家去翻 yml。
+        // 文字失败不影响方块投影。
+        try {
+            TextDisplay txt = w.spawn(l.clone().add(0.5, 1.35, 0.5), TextDisplay.class, e -> {
+                e.setBillboard(Display.Billboard.CENTER);
+                e.setShadowed(true);
+                e.setSeeThrough(false);
+                e.setViewRange(0.5f);
+                e.setAlignment(TextDisplay.TextAlignment.CENTER);
+            });
+            applyCommonDisplayFlags(txt);
+            txt.setTransformation(TEXT_TRANSFORMATION);
+            txt.text(net.kyori.adventure.text.Component.text(
+                    org.bukkit.ChatColor.translateAlternateColorCodes('&', "§e" + blockName(cell))));
+            out.add(txt);
+        } catch (Throwable ignored) {
+            // 文字实体生成失败只丢提示，不影响指引
+        }
+        return out;
     }
 
-    /**
-     * 按期望创建一个投影实体。
-     *
-     * <p>原版方块用 {@link BlockDisplay} 直接渲染方块；<b>液体格用 {@link ItemDisplay} 渲染对应的桶</b>
-     * ——BlockDisplay 画不出流体，结构里的 {@code a6: water} 若按方块投影会完全看不见，
-     * 玩家根本不知道那里要放水。粘液物品、空气、非方块原版物品不投影（对齐 RSC）。</p>
-     */
-    private static Display createDisplay(World w, Location l, TTSuperMultiBlockMachine.Expect expect) {
-        if (expect.sfId() != null) return null;
-        Material m = expect.material();
-        Display d;
-        if (m == Material.WATER || m == Material.LAVA) {
-            ItemStack icon = new ItemStack(m == Material.WATER ? Material.WATER_BUCKET : Material.LAVA_BUCKET);
-            d = w.spawn(l, ItemDisplay.class, item -> {
-                item.setItemStack(icon);
-                item.setItemDisplayTransform(ItemDisplay.ItemDisplayTransform.FIXED);
-                applyCommonDisplayFlags(item);
-            });
-        } else if (m.isBlock()) {
-            d = w.spawn(l, BlockDisplay.class, block -> {
-                block.setBlock(m.createBlockData());
-                applyCommonDisplayFlags(block);
-            });
-        } else {
-            return null;
+    /** 该格该放什么方块（中文名优先）。 */
+    private static String blockName(SuperStructure.Cell cell) {
+        String id = cell.expectSfId();
+        if (id != null && !id.isBlank()) {
+            try {
+                var sf = io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem
+                        .getById(id.toUpperCase(java.util.Locale.ROOT));
+                if (sf != null && sf.getItem() != null && sf.getItem().hasItemMeta()
+                        && sf.getItem().getItemMeta() != null
+                        && sf.getItem().getItemMeta().hasDisplayName()) {
+                    return org.bukkit.ChatColor.stripColor(sf.getItem().getItemMeta().getDisplayName());
+                }
+            } catch (Throwable ignored) {
+                // 退到 id
+            }
+            return id;
         }
-        d.setTransformation(visibleTransformation(d));
-        return d;
+        Material m = cell.wantMaterial();
+        if (m == null) return "?";
+        try {
+            String zh = com.tangran.tangrantech.util.ZhNames.of(m);
+            if (zh != null && !zh.isBlank()) return zh;
+        } catch (Throwable ignored) {
+            // 退到材质名
+        }
+        return m.name();
     }
 
     /**
@@ -768,20 +850,16 @@ public final class SuperBlocks implements Listener {
      * inst.projectiles} 三张内存表全空，旧投影没人认领也没人删，就永久留在原地。
      * 关掉持久化后重启由服务端自然回收，{@link #findAdoptable} 只用于插件 reload
      * （服务器没重启、实体还活着）的兜底。</p>
+     *
+     * <p>视距（viewRange）与变换由各实体生成处按类型单独设置，这里不覆盖。</p>
      */
     private static void applyCommonDisplayFlags(Display d) {
         d.getPersistentDataContainer().set(DISPLAY_KEY, PersistentDataType.BOOLEAN, true);
         d.setPersistent(false);
         d.setBrightness(new Display.Brightness(15, 15));
-        d.setViewRange(64.0F);
         d.setGravity(false);
         d.setInvulnerable(true);
         d.setCustomNameVisible(false);
-    }
-
-    /** 「可见」状态的变换：方块投影 0.8 格居中，物品（水桶）投影放大到半格。 */
-    private static Transformation visibleTransformation(Display d) {
-        return (d instanceof ItemDisplay) ? itemTransformation() : defaultTransformation();
     }
 
     /** 该格是不是「放了东西但不是要的那个」——放错才会显示红色发光（空气/洞穴空气都算空）。 */
@@ -799,62 +877,78 @@ public final class SuperBlocks implements Listener {
      * <p>主线程内联（脏队列由主线程定时任务消费；tick 通道进来时经 {@link #runSync} 调度）。</p>
      */
     private static void refreshCell(Inst inst, Location loc) {
-        if (!inst.machine.flags().displayProjectiles()) return;
+        if (!inst.handle.flags().displayProjectiles()) return;
         if (Bukkit.isPrimaryThread()) refreshCellSync(inst, loc);
         else runSync(() -> refreshCellSync(inst, loc));
     }
 
     private static void refreshCellSync(Inst inst, Location loc) {
         if (CORE.get(inst.core) != inst) return;          // 实例已被重建/销毁
-        if (!inst.machine.flags().displayProjectiles()) return;
-        Display d = inst.projectiles.get(loc);
+        if (!inst.handle.flags().displayProjectiles()) return;
+        List<Entity> group = inst.projectiles.get(loc);
 
         if (inst.correct.contains(loc)) {
             // 放对了：撤掉该格投影
-            if (d != null) {
-                clearGlowTeam(d);
-                if (d.isValid()) d.remove();
+            if (group != null) {
+                removeGroup(group);
                 inst.projectiles.remove(loc);
             }
             return;
         }
 
-        TTSuperMultiBlockMachine.Expect expect = expectOf(inst, loc);
-        if (expect == null) return;
-        if (d == null || !d.isValid()) {
+        SuperStructure.Cell cell = inst.cells.get(loc);
+        if (cell == null) return;
+        if (group == null || !groupValid(group)) {
             // 先收养世界里已有的同格投影：插件 reload / 实例重建后 projectiles 是空的，
-            // 直接 createDisplay 会叠出第二套实体 —— 这是「投影实体残留」的一个真实来源。
-            d = findAdoptable(loc.getWorld(), loc);
-            if (d == null) d = createDisplay(loc.getWorld(), loc, expect);
-            if (d == null) return;
-            inst.projectiles.put(loc, d);
-            applyLayerVisibility(inst, loc, d);
+            // 直接重建会叠出第二套实体 —— 这是「投影实体残留」的一个真实来源。
+            group = findAdoptable(loc.getWorld(), loc);
+            if (group == null || group.isEmpty()) group = createCellDisplays(loc.getWorld(), loc, cell);
+            if (group == null || group.isEmpty()) return;
+            inst.projectiles.put(loc, group);
+            for (Entity d : group) applyLayerVisibility(inst, loc, d);
         }
-        applyGlow(d, isWrongBlock(loc));
+        for (Entity d : group) applyGlow(d, loc);
     }
 
-    /** 按当前显示层决定该投影可见与否（越界/全部层可见的语义与 {@link #setLayer} 一致）。 */
-    private static void applyLayerVisibility(Inst inst, Location loc, Display d) {
-        if (d == null || !d.isValid()) return;
+    /** 组内至少有一个有效实体即视为整组有效（缺一半也整组重建，避免文字/方块错位）。 */
+    private static boolean groupValid(List<Entity> group) {
+        for (Entity e : group) {
+            if (e == null || !e.isValid()) return false;
+        }
+        return !group.isEmpty();
+    }
+
+    private static void removeGroup(List<Entity> group) {
+        for (Entity e : group) {
+            clearGlowTeam(e);
+            if (e != null && e.isValid()) e.remove();
+        }
+    }
+
+    /** 按当前显示层决定该格实体组可见与否（越界/全部层可见的语义与 {@link #setLayer} 一致）。 */
+    private static void applyLayerVisibility(Inst inst, Location loc, Entity d) {
+        if (!(d instanceof Display disp) || !disp.isValid()) return;
         int index = inst.layerIndex;
         boolean visible = index == DISPLAY_ALL
                 || (index >= 0 && index < inst.layerYs.length && loc.getBlockY() == inst.layerYs[index]);
-        d.setTransformation(visible ? visibleTransformation(d) : invisibleTransformation());
+        disp.setTransformation(visible ? visibleTransformation(d) : invisibleTransformation());
     }
 
     /**
      * 设置投影发光：缺失格白色发光、放错格<b>红色</b>发光。
      *
-     * <p>MC 的发光颜色由记分板队伍颜色决定，所以「红色」必须靠队伍：把实体加进一个
+     * <p>只对方块投影生效——悬浮文字发光会盖住内容，不参与。
+     * MC 的发光颜色由记分板队伍颜色决定，所以「红色」必须靠队伍：把实体加进一个
      * {@link org.bukkit.ChatColor#RED} 的队伍即可；移出队伍即回到默认白色。</p>
      */
-    private static void applyGlow(Display d, boolean wrong) {
-        if (d == null || !d.isValid()) return;
-        d.setGlowing(true);
+    private static void applyGlow(Entity d, Location loc) {
+        if (!(d instanceof Display disp) || !disp.isValid()) return;
+        disp.setGlowing(true);
         try {
             Team team = wrongTeam();
-            String entry = d.getUniqueId().toString();
+            String entry = disp.getUniqueId().toString();
             boolean in = team.hasEntry(entry);
+            boolean wrong = isWrongBlock(loc);
             if (wrong && !in) team.addEntry(entry);
             else if (!wrong && in) team.removeEntry(entry);
         } catch (Throwable t) {
@@ -876,30 +970,31 @@ public final class SuperBlocks implements Listener {
 
     private static final String WRONG_TEAM = "tt_superblock_wrong";
 
-    private static Display findAdoptable(World w, Location l) {
+    /** 找同一格上已存在的投影实体组（reload 后收养防叠影；方块与文字一起收）。 */
+    private static List<Entity> findAdoptable(World w, Location l) {
+        List<Entity> out = null;
         for (Entity e : w.getNearbyEntities(l, 0.1, 0.1, 0.1)) {
-            if ((e.getType() == EntityType.BLOCK_DISPLAY || e.getType() == EntityType.ITEM_DISPLAY)
+            if ((e.getType() == EntityType.BLOCK_DISPLAY || e.getType() == EntityType.TEXT_DISPLAY)
                     && e.getPersistentDataContainer().has(DISPLAY_KEY, PersistentDataType.BOOLEAN)) {
-                return (Display) e;
+                if (out == null) out = new ArrayList<>(2);
+                out.add(e);
             }
         }
-        return null;
+        return out;
     }
 
     private static void removeProjectiles(Inst inst) {
         // 移除实体必须主线程（tryStart 在异步机器 tick 里也会走到这里）
         runSync(() -> {
-            for (Map.Entry<Location, Display> en : inst.projectiles.entrySet()) {
-                Display d = en.getValue();
-                clearGlowTeam(d);
-                if (d != null && !d.isDead() && d.isValid()) d.remove();
+            for (List<Entity> group : inst.projectiles.values()) {
+                removeGroup(group);
             }
             inst.projectiles.clear();
         });
     }
 
     /** 把实体从「放错」队伍里摘掉（实体移除后队伍条目不会自动消失，留着会无限累积）。 */
-    private static void clearGlowTeam(Display d) {
+    private static void clearGlowTeam(Entity d) {
         if (d == null) return;
         try {
             Team team = Bukkit.getScoreboardManager().getMainScoreboard().getTeam(WRONG_TEAM);
@@ -907,6 +1002,66 @@ public final class SuperBlocks implements Listener {
         } catch (Throwable ignored) {
             // 记分板不可用时忽略
         }
+    }
+
+    // ==================================================================
+    // 对外交互 API（开凿者卫星等非 RSC 交互路径使用）
+    // ==================================================================
+
+    /** 整机投影开关状态（写在核心方块数据上，重启保留）。 */
+    private static boolean projectionOff(Inst inst) {
+        try {
+            return "1".equals(StorageCacheUtils.getData(inst.core, "TTPreviewOff"));
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /**
+     * 整机投影开关（开凿者卫星上的 Shift+右键走这里）。
+     *
+     * @return {@code true} = 现在是「开」
+     */
+    public static boolean toggleProjection(Block core) {
+        Inst inst = CORE.get(core.getLocation());
+        if (inst == null) return false;
+        boolean nowOn = projectionOff(inst);
+        try {
+            StorageCacheUtils.setData(inst.core, "TTPreviewOff", nowOn ? "0" : "1");
+        } catch (Throwable ignored) {
+        }
+        if (nowOn) {
+            if (inst.handle.flags().displayProjectiles()) spawnProjectiles(inst);
+        } else {
+            removeProjectiles(inst);
+        }
+        return nowOn;
+    }
+
+    /**
+     * 切换投影层（潜行 = 反向循环）。
+     *
+     * @return 给玩家的提示；层数 ≤ 1 时返回 {@code null}
+     */
+    public static String cycleLayerOf(Block core, boolean down) {
+        Inst inst = CORE.get(core.getLocation());
+        if (inst == null || inst.layerYs.length <= 1) return null;
+        int cur = inst.layerIndex;
+        if (cur == DISPLAY_ALL) {
+            setLayer(inst, down ? inst.layerYs.length - 1 : 0);
+        } else if ((cur == inst.layerYs.length - 1 && !down) || (cur == 0 && down)) {
+            setLayer(inst, DISPLAY_ALL);
+        } else {
+            setLayer(inst, cur + (down ? -1 : 1));
+        }
+        try {
+            StorageCacheUtils.setData(inst.core, "TTLayerIndex", String.valueOf(inst.layerIndex));
+        } catch (Throwable ignored) {
+        }
+        return inst.layerIndex == DISPLAY_ALL
+                ? "§a已切换显示层为§f所有层"
+                : "§a已切换显示层为 §fy=" + inst.layerYs[inst.layerIndex]
+                  + " §7(第 " + (inst.layerIndex + 1) + "/" + inst.layerYs.length + " 层)";
     }
 
     // ==================================================================
@@ -962,8 +1117,8 @@ public final class SuperBlocks implements Listener {
     // ==================================================================
 
     private static void noticeFormed(Inst inst) {
-        if (!inst.machine.flags().defaultNotice()) return;
-        notice(inst.core, p -> p.sendMessage("§a已搭建完成 " + inst.machine.getItemName()));
+        if (!inst.handle.flags().defaultNotice()) return;
+        notice(inst.core, p -> p.sendMessage("§a已搭建完成 " + inst.handle.displayName()));
     }
 
     /**

@@ -131,13 +131,8 @@ public final class TangranTechPlugin extends JavaPlugin implements SlimefunAddon
         } catch (Throwable ignored) {
             // 同上
         }
-        // 清掉大型结构的摆放投影实体
-        try {
-            com.tangran.tangrantech.machines.supermb.SmbPreview.shutdown();
-        } catch (Throwable ignored) {
-            // 同上
-        }
         // 清掉超多方块的分层投影与红色缺块提示实体（/reload、热卸载时实体仍活着）
+        // 原先 supermb 还有一份独立投影（SmbPreview.shutdown），合并进 SuperBlocks 后一并覆盖
         try {
             com.tangran.tangrantech.machines.superblock.SuperBlocks.shutdown();
         } catch (Throwable ignored) {

@@ -24,7 +24,8 @@ import org.bukkit.inventory.ItemStack;
  * <p>本实现对齐 RSC {@code CustomSuperMultiBlockMachine} 的可观察行为：
  * 逐格比对结构，成形后按 {@code recipes} 消耗输入、产出输出，并按 {@code speed} 缩放耗时。</p>
  */
-public class TTSuperMultiBlockMachine extends TTRecipeMachine {
+public class TTSuperMultiBlockMachine extends TTRecipeMachine
+        implements com.tangran.tangrantech.machines.superblock.SuperBlocks.StructureHandle {
 
     /** RSC 行为开关（super_multi_block_machines.yml 的六个布尔字段，默认值对齐 RSC 读取器）。 */
     public record SuperFlags(boolean displayProjectiles, boolean checkFormed,
@@ -71,6 +72,35 @@ public class TTSuperMultiBlockMachine extends TTRecipeMachine {
 
     /** RSC 行为开关。 */
     public SuperFlags flags() { return flags; }
+
+    // ------------------------------------------------------------------
+    // SuperBlocks.StructureHandle：投影引擎的机器适配（老 4 台，单主结构）
+    // ------------------------------------------------------------------
+
+    @Override
+    public String id() { return getId(); }
+
+    @Override
+    public String displayName() { return getItemName(); }
+
+    @Override
+    public Material coreMaterial() { return getItem().getType(); }
+
+    @Override
+    public com.tangran.tangrantech.machines.superblock.SuperStructure model() { return structureModel; }
+
+    @Override
+    public java.util.List<com.tangran.tangrantech.machines.superblock.SuperStructure.Cell> cells(
+            org.bukkit.Location core, com.tangran.tangrantech.machines.superblock.SuperBlocks.Dir dir) {
+        com.tangran.tangrantech.machines.superblock.SuperStructure model = structureModel;
+        if (model == null || model.isEmpty()) return java.util.List.of();
+        java.util.List<com.tangran.tangrantech.machines.superblock.SuperStructure.Cell> out = new ArrayList<>();
+        for (com.tangran.tangrantech.machines.superblock.SuperStructure.Cell c : model.scanCells(core, dir)) {
+            if (c.core()) continue;   // 主核心格排除（对齐 RSC blockParts.remove(corePos)）
+            out.add(c);
+        }
+        return out;
+    }
 
     /**
      * 运行期诊断开关（排查成形/匹配/电力时把 false 改成 true）。

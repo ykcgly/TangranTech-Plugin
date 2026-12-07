@@ -145,10 +145,11 @@ public final class KaiZaoZheScript implements NativeLifecycleScript {
 
         if (!formed) {
             if (player.isSneaking()) {
-                boolean on = com.tangran.tangrantech.machines.supermb.SmbPreview.toggle(block);
+                boolean on = com.tangran.tangrantech.machines.superblock.SuperBlocks.toggleProjection(block);
                 tell(player, on ? "§a投影已开启" : "§7投影已关闭");
             } else {
-                String msg = com.tangran.tangrantech.machines.supermb.SmbPreview.cycleLayer(block);
+                String msg = com.tangran.tangrantech.machines.superblock.SuperBlocks
+                        .cycleLayerOf(block, player.isSneaking());
                 if (msg != null) tell(player, msg);
             }
             refreshPreviewNow(block, sf);
@@ -157,10 +158,11 @@ public final class KaiZaoZheScript implements NativeLifecycleScript {
 
         if (!satDone) {
             if (player.isSneaking()) {
-                boolean on = com.tangran.tangrantech.machines.supermb.SmbPreview.toggleSatellites(block);
-                tell(player, on ? "§a卫星投影已开启" : "§7卫星投影已关闭");
+                boolean on = com.tangran.tangrantech.machines.superblock.SuperBlocks.toggleProjection(block);
+                tell(player, on ? "§a投影已开启" : "§7投影已关闭");
             } else {
-                String msg = com.tangran.tangrantech.machines.supermb.SmbPreview.cycleLayer(block);
+                String msg = com.tangran.tangrantech.machines.superblock.SuperBlocks
+                        .cycleLayerOf(block, player.isSneaking());
                 if (msg != null) tell(player, msg);
             }
             refreshPreviewNow(block, sf);

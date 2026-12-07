@@ -46,7 +46,15 @@ import org.bukkit.inventory.ItemStack;
  * <p>卫星不自己登记坐标：索引由核心按需 {@link SuperMbRegistry#lazyScan 惰性扫描} 维护。
  * 需要输入/输出槽位时，核心从方块反查本类实例拿。</p>
  */
-public class SuperMbSatellite extends SlimefunItem implements InventoryBlock, EnergyNetComponent {
+public class SuperMbSatellite extends SlimefunItem implements InventoryBlock, EnergyNetComponent,
+        com.tangran.tangrantech.machines.superblock.SuperBlocks.StructureHandle {
+
+    /**
+     * 投影引擎行为开关（卫星独立建档时用）：不拦截右键（未成形右键由自己的
+     * BlockUseHandler 独占处理，避免 SuperBlocks.onInteract 与它重复切层）、不广播。
+     */
+    private static final TTSuperMultiBlockMachine.SuperFlags PROJ_FLAGS =
+            new TTSuperMultiBlockMachine.SuperFlags(true, false, false, false, false, false);
 
     /** BlockData 里记「下次可产出的毫秒时间戳」。 */
     private static final String DATA_READY = "SMB_SAT_READY";
@@ -108,10 +116,11 @@ public class SuperMbSatellite extends SlimefunItem implements InventoryBlock, En
                                  com.xzavier0722.mc.plugin.slimefun4.storage.controller.SlimefunBlockData data) {
                     BlockMenu menu = BlockStorage.getInventory(block.getLocation());
                     try {
-                        // 结构没搭好 → 出投影（卫星自己也是独立机器）
+                        // 结构没搭好 → 出投影（走统一引擎；卫星独立建档，主体建档后其格子并入主体）
                         boolean formed = SuperMbSatellite.this.isFormed(block);
                         if (!formed) {
-                            SmbPreview.show(block, structureModel);
+                            com.tangran.tangrantech.machines.superblock.SuperBlocks
+                                    .onMachineTick(SuperMbSatellite.this, block);
                             // 卫星坏了 → 整机不完整 → 主体那边的糖力进度条要清掉
                             try {
                                 com.tangran.tangrantech.native_scripts.portal
@@ -121,7 +130,8 @@ public class SuperMbSatellite extends SlimefunItem implements InventoryBlock, En
                             }
                             return;
                         }
-                        SmbPreview.cleanup(block);
+                        // 成形：撤掉独立投影实例（卫星格此时由主体 Inst 接管）
+                        com.tangran.tangrantech.machines.superblock.SuperBlocks.destroyAt(block.getLocation());
                         if (menu != null && !recipes.isEmpty()) {
                             SuperMbSatellite.this.craftOnce(block, menu);
                         }
@@ -177,11 +187,19 @@ public class SuperMbSatellite extends SlimefunItem implements InventoryBlock, En
             }
 
             try {
+                // 开关与切层作用于「整机投影」：卫星格已并入主体 Inst，状态写在主体核心上。
+                // 主体还没建档（卫星先放）时没有可操作的实例，忽略即可——
+                // 此时卫星自身的独立投影由 SuperBlocks.onMachineTick 维护。
+                var ownerLoc = SuperMbRegistry.coreOfSatellite(b.getLocation());
+                if (ownerLoc == null) return;
+                Block owner = ownerLoc.getBlock();
                 if (p.isSneaking()) {
-                    boolean on = SmbPreview.toggle(b);
+                    boolean on = com.tangran.tangrantech.machines.superblock.SuperBlocks
+                            .toggleProjection(owner);
                     p.sendMessage(on ? "§a投影已开启" : "§7投影已关闭");
                 } else {
-                    String msg = SmbPreview.cycleLayer(b);
+                    String msg = com.tangran.tangrantech.machines.superblock.SuperBlocks
+                            .cycleLayerOf(owner, false);
                     if (msg != null) p.sendMessage(msg);
                 }
             } catch (Throwable ignored) {
@@ -193,7 +211,10 @@ public class SuperMbSatellite extends SlimefunItem implements InventoryBlock, En
             @Override
             public void onPlayerBreak(BlockBreakEvent event, ItemStack tool, List<ItemStack> drops) {
                 SuperMbRegistry.unregister(event.getBlock().getLocation());
-                SmbPreview.cleanup(event.getBlock());
+                // 卫星独立投影实例（卫星先放的场景）随拆除撤掉；卫星格若已并入主体 Inst，
+                // 由 BlockBreakEvent 的 DIRTY 重扫把该格投影重新画出来
+                com.tangran.tangrantech.machines.superblock.SuperBlocks
+                        .destroyAt(event.getBlock().getLocation());
                 collectDrops(event.getBlock(), drops);
             }
         });
@@ -202,6 +223,37 @@ public class SuperMbSatellite extends SlimefunItem implements InventoryBlock, En
     /** 卫星类型（小写），与配方 {@code requires} 的键一致。 */
     public String getSatelliteType() {
         return type;
+    }
+
+    // ------------------------------------------------------------------
+    // SuperBlocks.StructureHandle：卫星独立建档（主体还没放时玩家也能看到该卫星怎么搭）
+    // ------------------------------------------------------------------
+
+    @Override
+    public String id() { return getId(); }
+
+    @Override
+    public String displayName() { return getItemName(); }
+
+    @Override
+    public org.bukkit.Material coreMaterial() { return getItem().getType(); }
+
+    @Override
+    public TTSuperMultiBlockMachine.SuperFlags flags() { return PROJ_FLAGS; }
+
+    @Override
+    public SuperStructure model() { return structureModel; }
+
+    @Override
+    public java.util.List<SuperStructure.Cell> cells(
+            org.bukkit.Location core, com.tangran.tangrantech.machines.superblock.SuperBlocks.Dir dir) {
+        if (structureModel == null || structureModel.isEmpty()) return java.util.List.of();
+        java.util.List<SuperStructure.Cell> out = new ArrayList<>();
+        for (SuperStructure.Cell c : structureModel.scanCells(core, dir)) {
+            if (c.core()) continue;   // 卫星核心已在位（tick 的 block 就是它）
+            out.add(c);
+        }
+        return out;
     }
 
     @Override
@@ -477,17 +529,14 @@ public class SuperMbSatellite extends SlimefunItem implements InventoryBlock, En
 
     /**
      * 立即重检结构并刷新投影（切层 / 开关投影后调用）。
-     *
-     * <p>照抄 tick 里那段：{@code isFormed} 只做判定、不画投影，
-     * 想马上看到切层结果必须自己去调 {@link SmbPreview#show}。</p>
      */
     public void refreshPreview(Block block) {
         if (block == null) return;
         try {
             if (!isFormed(block)) {
-                SmbPreview.show(block, structureModel);
+                com.tangran.tangrantech.machines.superblock.SuperBlocks.onMachineTick(this, block);
             } else {
-                SmbPreview.cleanup(block);
+                com.tangran.tangrantech.machines.superblock.SuperBlocks.destroyAt(block.getLocation());
             }
         } catch (Throwable t) {
             TT.log("[超大型结构] 卫星刷新投影失败 " + block.getLocation() + ": " + t);
