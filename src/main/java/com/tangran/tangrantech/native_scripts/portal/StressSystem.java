@@ -156,6 +156,21 @@ public final class StressSystem {
         return result;
     }
 
+    /** 选定作废：清掉核心上记录的探测器与资源，避免下次拉杆继续用旧坐标。 */
+    private static void forgetSelection(Block core) {
+        try {
+            BlockStorage.addBlockInfo(core, DATA_PROBE, "");
+            BlockStorage.addBlockInfo(core, DATA_RESOURCE, "");
+        } catch (Throwable ignored) {
+            // 清不掉也不影响本次拦截
+        }
+        try {
+            clearBar(core);
+        } catch (Throwable ignored) {
+            // 进度条本来就没显示
+        }
+    }
+
     /** 当前糖力（界面 / 诊断用）。 */
     public static int stressOf(Block core) {
         return readInt(core, DATA_STRESS, 0);
@@ -187,6 +202,16 @@ public final class StressSystem {
         }
 
         Block probe = probeLoc.getBlock();
+
+        // 三重校验：粘液科技的 BlockStorage 在「非正常破坏」下可能残留数据
+        // （/setblock、WorldEdit、创造秒破、或拆得太快没走完清理），
+        // 只查 checkID 会误判成探测器还在，于是核心继续按旧坐标开采。
+        // ① 方块实际材质必须是探测器的材质
+        if (probe.getType() != Material.CALIBRATED_SCULK_SENSOR) {
+            forgetSelection(core);
+            return "§c地形探测器已被拆除，选定已清除。";
+        }
+        // ② 粘液 id 必须是 TR_DXTCQ
         String probeId;
         try {
             probeId = BlockStorage.checkID(probe);
@@ -194,7 +219,14 @@ public final class StressSystem {
             probeId = null;
         }
         if (probeId == null || !"TR_DXTCQ".equalsIgnoreCase(probeId)) {
-            return "§c地形探测器已被拆除。";
+            forgetSelection(core);
+            return "§c地形探测器已被拆除，选定已清除。";
+        }
+        // ③ 归属者必须存在且非空（探测器放置时会写 owner；被别人拆掉重放的不会有）
+        String probeOwner = TerrainProbeScript.ownerOf(probe);
+        if (probeOwner == null || probeOwner.isEmpty()) {
+            forgetSelection(core);
+            return "§c地形探测器已失效，选定已清除。";
         }
 
         // 该区块的总储量（确定性生成）
