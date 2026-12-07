@@ -79,8 +79,21 @@ public final class TangranTechPlugin extends JavaPlugin implements SlimefunAddon
      */
     private boolean checkDependencies() {
         for (String[] dep : HARD_DEPS) {
-            if (Bukkit.getPluginManager().getPlugin(dep[0]) == null) {
+            org.bukkit.plugin.Plugin plugin = Bukkit.getPluginManager().getPlugin(dep[0]);
+            if (plugin == null) {
                 getLogger().severe("缺少 " + label(dep) + "，糖然科技已自动卸载！");
+                Bukkit.getPluginManager().disablePlugin(this);
+                return false;
+            }
+            // 关键：依赖可能「装了但拒绝启用」——最常见的原因是服务器版本不在它的
+            // 支持范围内（例如 Slimefun 不认识当前 MC 版本时会自行 disable）。
+            // 这时 getPlugin() 仍返回实例，但它所有的类都加载不出来，
+            // 后面任何一个 API 调用都会抛 NoClassDefFoundError，日志会变成一坨红字。
+            if (!plugin.isEnabled()) {
+                getLogger().severe(dep[0] + "（" + dep[1] + "）已安装但未能启用，糖然科技无法工作。");
+                getLogger().severe("常见原因：当前服务器版本不在 " + dep[0] + " 的支持范围内。");
+                getLogger().severe("请在上方日志里搜索 [" + dep[0] + "] 的「加载失败」提示确认。");
+                getLogger().severe("糖然科技已自动卸载（不注册任何内容）。");
                 Bukkit.getPluginManager().disablePlugin(this);
                 return false;
             }
