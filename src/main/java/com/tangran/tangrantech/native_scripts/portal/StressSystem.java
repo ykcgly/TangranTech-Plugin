@@ -108,15 +108,16 @@ public final class StressSystem {
         SuperMbCore coreItem = coreOf(core);
         if (coreItem == null) return false;
 
-        // 三台结构都要完整：主体 + 应力装置（钟必须在）+ 收集装置
-        String missing = missingStructure(core, coreItem);
-        if (missing != null) {
-            tell(player, "§c结构不完整（" + missing + "），拉杆拉不动。");
+        // 结构检查走缓存：缺失判定要把主体 6×6×3 + 两台卫星各扫一遍
+        // （约 170 次方块查询 + BlockData 比对），连点时这是比进度条更大的开销。
+        StructState st = structState(core, coreItem);
+        if (st.missing() != null) {
+            tell(player, "§c结构不完整（" + st.missing() + "），拉杆拉不动。");
             return true;
         }
 
         // 收集装置满了就别让玩家白拉 —— 满仓时拉杆直接拒绝并提示
-        if (!hasRoomForLoot(core, coreItem)) {
+        if (!st.hasRoom()) {
             tell(player, "§c收集装置已满，请先清理再拉杆。");
             return true;
         }
@@ -398,6 +399,36 @@ public final class StressSystem {
             // 不是核心
         }
         return null;
+    }
+
+    // ==================================================================
+    // 结构检查缓存
+    // ==================================================================
+
+    /** 结构检查结果缓存时长：0.5 秒内复用，避免连点反复全量扫描。 */
+    private static final long STRUCT_CACHE_MS = 500L;
+    private static final Map<String, StructState> STRUCT_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** @param missing 缺哪一台（null = 全齐）；@param hasRoom 收集装置还剩空位 */
+    private record StructState(String missing, boolean hasRoom, long at) {}
+
+    private static StructState structState(Block core, SuperMbCore coreItem) {
+        String k = key(core);
+        long now = System.currentTimeMillis();
+        StructState cached = STRUCT_CACHE.get(k);
+        if (cached != null && now - cached.at() < STRUCT_CACHE_MS) return cached;
+
+        String missing = missingStructure(core, coreItem);
+        boolean room = missing == null && hasRoomForLoot(core, coreItem);
+        StructState fresh = new StructState(missing, room, now);
+        STRUCT_CACHE.put(k, fresh);
+        if (STRUCT_CACHE.size() > 256) STRUCT_CACHE.clear();   // 防御性清理
+        return fresh;
+    }
+
+    /** 结构变动后主动失效（例如玩家拆方块时调用）。 */
+    public static void invalidateStructure(Block core) {
+        if (core != null) STRUCT_CACHE.remove(key(core));
     }
 
     /**
