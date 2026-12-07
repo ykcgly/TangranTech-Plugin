@@ -7,6 +7,21 @@
 产物 `TangranTech-2.1.7-standalone.jar`（约 7.1 MB，含 xerial sqlite-jdbc 驱动与常用平台原生库）。构建：`./gradlew build`（JDK 21，见 gradle.properties 的 org.gradle.java.home，默认 JDK 25 会崩在配置阶段）。
 **发版流程**：改 `build.gradle.kts` 的 `version` + `src/main/resources/plugin.yml` 的 `version` + README 产物路径 → 构建 → 提交 → `git tag -a vX.Y.Z` → 推 main 与 tag → GitHub Release（本机无 gh CLI，走 REST API：`git credential fill` 取已缓存 token 后 curl POST `/releases`，再 POST `uploads.github.com/.../assets` 传 jar）。
 
+## ⛔ 推送铁律（YG 明令，违反即事故）
+
+**没有 YG 的明确许可，禁止 `git push`。**
+
+- 可以 `git add` / `git commit`（本地提交是安全的，随时可回退）
+- **不可以** `git push` / `git push --force` / `git tag` 后推送
+- **不可以**创建 GitHub Release、上传 jar 附件
+- 仓库是 **public**：一旦推上去，代码立刻对全世界可见，含 1 个既有 fork
+- 「部署」= 只换 `server/plugins/` 里的 jar，**不含推送**
+- 「修好了」= 只改本地代码 + 编译，**不含推送**
+
+例外情况：YG 明确说出「推」「push」「提交到 GitHub」「发版」等字样。
+
+---
+
 ## 架构要点（改代码前必读）
 
 - **玩家数据后端 = SQLite**（`plugins/TangranTech/data/tangran.db`，表 `player_doc(ns,key,doc,updated_at)`）。

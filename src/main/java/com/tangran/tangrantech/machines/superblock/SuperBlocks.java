@@ -107,14 +107,28 @@ public final class SuperBlocks implements Listener {
             };
         }
 
-        /** 对齐 RSC {@code HorizonDirection.getDirectionFromYaw}：0°=北(-Z)，90°=东(+X)。 */
+        /**
+         * 玩家 yaw → 结构朝向。
+         *
+         * <p><b>Minecraft 的 yaw 约定</b>（和数学角度完全不同，之前这里搞反了 180°）：
+         * <ul>
+         *   <li>{@code yaw = 0}　→ 面向 <b>南</b> {@code (+Z)}</li>
+         *   <li>{@code yaw = 90} → 面向 <b>西</b> {@code (-X)}</li>
+         *   <li>{@code yaw = 180}→ 面向 <b>北</b> {@code (-Z)}</li>
+         *   <li>{@code yaw = 270}→ 面向 <b>东</b> {@code (+X)}</li>
+         * </ul>
+         * 也就是说 yaw 递增 = 视角顺时针转。</p>
+         *
+         * <p>旧实现按「0°=北、90°=东」来分档，导致玩家朝南放核心却记成 NORTH，
+         * 投影和结构判定整体反向 —— 与 superblock 同源，一并修正。</p>
+         */
         public static Dir fromYaw(float yaw) {
             float n = yaw % 360;
             if (n < 0) n += 360;
-            if (n >= 315 || n < 45) return NORTH;
-            if (n >= 45 && n < 135) return EAST;
-            if (n >= 135 && n < 225) return SOUTH;
-            return WEST;
+            if (n >= 315 || n < 45) return SOUTH;     // 面向 +Z
+            if (n >= 45 && n < 135) return WEST;      // 面向 -X
+            if (n >= 135 && n < 225) return NORTH;    // 面向 -Z
+            return EAST;                              // 面向 +X
         }
     }
 
