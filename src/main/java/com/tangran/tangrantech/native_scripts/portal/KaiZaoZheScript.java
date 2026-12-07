@@ -283,10 +283,13 @@ public final class KaiZaoZheScript implements NativeLifecycleScript {
                 List<String> lore = new ArrayList<>();
                 lore.add(legacy("§7坐标：§f" + l.getBlockX() + ", " + l.getBlockY() + ", " + l.getBlockZ()));
                 lore.add(legacy("§7区块：§f[" + (l.getBlockX() >> 4) + ", " + (l.getBlockZ() >> 4) + "]"));
-                lore.add(legacy("§7状态：" + (TerrainProbeScript.isPowered(probe) ? "§a已通电" : "§c未通电")));
+                boolean powered = TerrainProbeScript.isPowered(probe);
+                lore.add(legacy("§7状态：" + (powered ? "§a已通电" : "§c未通电")));
                 lore.add(legacy("§7矿脉：§f" + (table.isEmpty() ? "无" : table.deposits().size() + " 种")));
                 lore.add("");
-                lore.add(legacy("§e▶ 点击选定这个区块"));
+                lore.add(powered
+                        ? legacy("§e▶ 点击选定这个区块")
+                        : legacy("§c✖ 探测器未通电，无法选定（给它接上能量）"));
                 meta.setLore(lore);
                 icon.setItemMeta(meta);
             }
@@ -344,6 +347,14 @@ public final class KaiZaoZheScript implements NativeLifecycleScript {
             World world = menu.kzzLoc.getWorld();
             if (world == null) return;
             Location probeLoc = new Location(world, x, y, z);
+
+            // 未通电的探测器不能选定：否则开凿者会拿一个停摆的探测器去开采
+            Block probeBlock = world.getBlockAt(x, y, z);
+            if (!TerrainProbeScript.isPowered(probeBlock)) {
+                tell(player, "§c这台地形探测器未通电，无法选定。§7请先给它接上能量。");
+                return;
+            }
+
             player.openInventory(buildResourceList(player, menu.kzzLoc, probeLoc));
         } catch (NumberFormatException ignored) {
             // 坐标解析失败就不响应

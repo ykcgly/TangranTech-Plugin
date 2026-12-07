@@ -87,11 +87,23 @@ public final class StressSystem {
      *
      * @return 是否由本系统处理（true = 已消耗这次点击）
      */
+    /** 拉杆节流：同一玩家对同一核心的最小间隔（毫秒）。快速连点会被直接丢弃。 */
+    private static final long LEVER_COOLDOWN_MS = 90L;
+    private static final Map<String, Long> LAST_PULL = new java.util.concurrent.ConcurrentHashMap<>();
+
     public static boolean onLever(Player player, Block lever) {
         if (lever == null || lever.getType() != Material.LEVER) return false;
 
         Block core = findCore(lever);
         if (core == null) return false;
+
+        // 节流：连点时直接吞掉，不做任何结构校验与写库 —— 那几个步骤才是卡顿来源
+        String throttleKey = player.getUniqueId() + "@" + key(core);
+        long now = System.currentTimeMillis();
+        Long last = LAST_PULL.get(throttleKey);
+        if (last != null && now - last < LEVER_COOLDOWN_MS) return true;
+        LAST_PULL.put(throttleKey, now);
+        if (LAST_PULL.size() > 512) LAST_PULL.clear();   // 防御性清理
 
         SuperMbCore coreItem = coreOf(core);
         if (coreItem == null) return false;
@@ -243,12 +255,25 @@ public final class StressSystem {
     // 进度条
     // ==================================================================
 
+    /** 上次渲染的 stress 值：数值没变就不重写文本（连点时的主要开销）。 */
+    private static final Map<String, Integer> BAR_VALUE = new java.util.concurrent.ConcurrentHashMap<>();
+    /** 上次 teleport 的位置：位置几乎不变，只在首次对齐时传送一次。 */
+    private static final Map<String, Location> BAR_POS = new java.util.concurrent.ConcurrentHashMap<>();
+
     /** 在钟上方更新进度条（10 格填充，每格 4 sN）。 */
     private static void updateBar(Block core, int stress) {
+        String key = key(core);
+
+        // 文本没变就什么都不做 —— 连点拉杆时 99% 的调用都会走这条短路
+        Integer last = BAR_VALUE.get(key);
+        if (last != null && last == stress) {
+            TextDisplay exist = BARS.get(key);
+            if (exist != null && exist.isValid()) return;
+        }
+
         Location barLoc = barLocation(core, coreOf(core));
         if (barLoc == null) return;
 
-        String key = key(core);
         TextDisplay td = BARS.get(key);
         if (td == null || !td.isValid()) {
             td = core.getWorld().spawn(barLoc, TextDisplay.class, e -> {
@@ -259,10 +284,16 @@ public final class StressSystem {
                 e.setPersistent(false);
             });
             BARS.put(key, td);
+            BAR_POS.put(key, barLoc.clone());
         } else {
-            td.teleport(barLoc);
+            Location prev = BAR_POS.get(key);
+            if (prev == null || !prev.equals(barLoc)) {
+                td.teleport(barLoc);
+                BAR_POS.put(key, barLoc.clone());
+            }
         }
         td.text(barText(stress));
+        BAR_VALUE.put(key, stress);
     }
 
     /** 10 格进度条 + 数字。 */
@@ -276,8 +307,11 @@ public final class StressSystem {
     }
 
     private static void clearBar(Block core) {
-        TextDisplay td = BARS.remove(key(core));
+        String k = key(core);
+        TextDisplay td = BARS.remove(k);
         if (td != null && td.isValid()) td.remove();
+        BAR_VALUE.remove(k);
+        BAR_POS.remove(k);
     }
 
     /** 进度条位置：应力装置的钟正上方 1.3 格。 */
