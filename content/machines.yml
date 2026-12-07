@@ -278,17 +278,23 @@ Tr_dxtcq:
   recipe:
     2:
       material_type: mc
-      material: amethyst_shard
+      material: calibrated_sculk_sensor
     4:
-      material_type: mc
-      material: sculk_sensor
+      material_type: slimefun
+      material: GPS_TRANSMITTER_4
     5:
       material_type: slimefun
-      material: Tr_txsj
+      material: Tr_qiaogou
     6:
+      material_type: slimefun
+      material: GPS_TRANSMITTER_4
+    7:
       material_type: mc
-      material: calibrated_sculk_sensor
+      material: piston
     8:
       material_type: mc
-      material: redstone
+      material: hopper
+    9:
+      material_type: mc
+      material: netherite_pickaxe
   script: 传送门/地形探测器

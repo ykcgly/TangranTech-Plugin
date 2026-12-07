@@ -2729,6 +2729,18 @@ Tr_tangxin:
       - '{#fbcfe8}一颗凝结了糖然法则的心脏。'
       - '{#c4b5fd}可在任务九换取中章装备全套。'
   recipe_type: TR_ZKHCT_TYPE
+Tr_qiaogou:
+  lateInit: false
+  placeable: false
+  item_group: Tr_zzfzcl
+  item:
+    glow: true
+    material_type: skull_base64
+    material: eyJ0ZXh0dXJlcyI6eyJTS0lOIjp7InVybCI6Imh0dHA6Ly90ZXh0dXJlcy5taW5lY3JhZnQubmV0L3RleHR1cmUvNzQ5ZGJmYWI4NmFmMzk5Y2FiOGM4NTMyMDM5NmRhY2Y4NTY5ZTkyZjg5NTc0YjYzNjI2Nzg3YTM0NGMxN2U0ZiJ9fX0=
+    name: '{#8fffba}&l巧{#b8ffcd}&l构&r'
+    lore:
+      - '{#128275}&l巧{#129f68}&l夺{#12bc5a}&l天{#12d94d}&l工&r'
+  recipe_type: TR_ZKHCT_TYPE
 
 
 # ==================================================================
