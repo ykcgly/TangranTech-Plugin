@@ -126,10 +126,13 @@ public final class SmbPreview {
             for (SatellitePiece piece : extras) {
                 if (piece == null || piece.model() == null || piece.model().isEmpty()) continue;
                 if (piece.coreLocation() == null || piece.coreLocation().getWorld() == null) continue;
-                // 三块（主体 + 应力 + 收集）是一个整体：卫星相对主体的偏移由
-                // satellite_slots 声明，绘制时必须用**主体的朝向**，
-                // 否则卫星各自的 yaw 不同，整体拼出来会歪。
-                collectMissing(piece.model(), piece.coreLocation(), dir, missing, false);   // 卫星核心要画
+                // 卫星的**位置**（piece.coreLocation）已经由主体 dir 旋转 offset 算好了，
+                // 但卫星**自身的结构**必须用它自己的朝向展开 ——
+                // 卫星核心有自己的 TTHorizonDirection（放置时继承主体，通常一致，
+                // 但不该混用主体的 dir：一旦继承没成功或日后单独调过朝向，
+                // 拿主体的 dir 去画卫星会整体多转一个角度）。
+                var satDir = SuperStructure.smbDirOf(piece.coreLocation());
+                collectMissing(piece.model(), piece.coreLocation(), satDir, missing, false);   // 卫星核心要画
             }
         }
         if (missing.isEmpty()) {
