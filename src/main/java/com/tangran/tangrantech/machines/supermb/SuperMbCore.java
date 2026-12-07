@@ -188,7 +188,8 @@ public class SuperMbCore extends SlimefunItem implements InventoryBlock, EnergyN
                        com.tangran.tangrantech.native_scripts.NativeScript script,
                        List<List<List<String>>> structure,
                        Map<String, TTSuperMultiBlockMachine.Expect> mapping,
-                       int[] coreOffset) {
+                       int[] coreOffset,
+                       com.tangran.tangrantech.machines.superblock.SuperBlocks.Dir baseDir) {
         super(group, item, rt, recipe);
         this.inputSlots = inputSlots == null ? new int[0] : inputSlots;
         this.outputSlots = outputSlots == null ? new int[0] : outputSlots;
@@ -202,7 +203,7 @@ public class SuperMbCore extends SlimefunItem implements InventoryBlock, EnergyN
         this.slots = slots == null ? java.util.Collections.emptyMap() : slots;
         this.mode = mode == null ? "energy" : mode.toLowerCase(java.util.Locale.ROOT);
         this.script = script;
-        this.structureModel = SuperStructure.compile(structure, mapping, coreOffset);
+        this.structureModel = SuperStructure.compile(structure, mapping, coreOffset, baseDir);
 
         createPreset(this, getItemName(), this::constructMenu);
 
@@ -321,7 +322,7 @@ public class SuperMbCore extends SlimefunItem implements InventoryBlock, EnergyN
         SuperMbSlot slot = slots.get(outputTo);
         if (slot != null) {
             Location expected = slot.resolve(coreBlock.getLocation(),
-                    SuperStructure.smbDirOf(coreBlock.getLocation()));
+                    SuperStructure.dirOf(coreBlock.getLocation()));
             if (expected.getWorld() != null) {
                 BlockMenu menu = BlockStorage.getInventory(expected);
                 if (menu != null) return menu;
@@ -343,7 +344,7 @@ public class SuperMbCore extends SlimefunItem implements InventoryBlock, EnergyN
         SuperMbSlot slot = slots.get(outputTo);
         if (slot != null) {
             Location expected = slot.resolve(coreBlock.getLocation(),
-                    SuperStructure.smbDirOf(coreBlock.getLocation()));
+                    SuperStructure.dirOf(coreBlock.getLocation()));
             if (expected.getWorld() != null) {
                 SuperMbSatellite sat = SuperMbRegistry.satelliteAt(expected);
                 if (sat != null && sat.getOutputSlots().length > 0) return sat.getOutputSlots();
@@ -374,7 +375,7 @@ public class SuperMbCore extends SlimefunItem implements InventoryBlock, EnergyN
     public List<String> missingSlots(Block core) {
         List<String> out = new ArrayList<>();
         if (slots.isEmpty()) return out;
-        var dir = SuperStructure.smbDirOf(core.getLocation());
+        var dir = SuperStructure.dirOf(core.getLocation());
         for (SuperMbSlot slot : slots.values()) {
             if (!slot.satisfied(core.getLocation(), dir)) out.add(slot.describe(core.getLocation(), dir));
         }
@@ -449,7 +450,7 @@ public class SuperMbCore extends SlimefunItem implements InventoryBlock, EnergyN
     public boolean checkStructureOnly(Block block) {
         boolean selfFormed = structureModel == null || structureModel.isEmpty()
                 || structureModel.isFormed(block.getLocation(),
-                        SuperStructure.smbDirOf(block.getLocation()));
+                        SuperStructure.dirOf(block.getLocation()));
         boolean satsFormed = satellitesFormed(block);
 
         if (selfFormed && satsFormed) {
@@ -502,7 +503,7 @@ public class SuperMbCore extends SlimefunItem implements InventoryBlock, EnergyN
     /** 所有 satellite_slots 里点名的卫星是否都成形。 */
     public boolean satellitesFormed(Block core) {
         if (slots.isEmpty()) return true;
-        var dir = SuperStructure.smbDirOf(core.getLocation());
+        var dir = SuperStructure.dirOf(core.getLocation());
         for (SuperMbSlot slot : slots.values()) {
             Location satLoc = slot.resolve(core.getLocation(), dir);
             if (satLoc == null || satLoc.getWorld() == null) return false;
@@ -528,10 +529,12 @@ public class SuperMbCore extends SlimefunItem implements InventoryBlock, EnergyN
     private List<SmbPreview.SatellitePiece> satellitePieces(Block core) {
         if (slots.isEmpty()) return java.util.Collections.emptyList();
         List<SmbPreview.SatellitePiece> out = new ArrayList<>();
-        var dir = SuperStructure.smbDirOf(core.getLocation());
+        var dir = SuperStructure.dirOf(core.getLocation());
         for (SuperMbSlot slot : slots.values()) {
             Location satLoc = slot.resolve(core.getLocation(), dir);
             if (satLoc == null || satLoc.getWorld() == null) continue;
+            // 把这台卫星绑到本主体：卫星的朝向从此只认主体，不管玩家怎么放
+            SuperMbRegistry.bindSatellite(satLoc, core.getLocation());
             SuperStructure model = null;
             try {
                 var sf = TT.sfItem(slot.satelliteId());
@@ -589,7 +592,7 @@ public class SuperMbCore extends SlimefunItem implements InventoryBlock, EnergyN
         syncRecipeNames(block, coreLoc);
 
         com.tangran.tangrantech.machines.superblock.SuperBlocks.Dir dir =
-                SuperStructure.smbDirOf(coreLoc);
+                SuperStructure.dirOf(coreLoc);
 
         //   3a) 配了 satellite_slots → 按固定相对位置逐个校验（朝向感知）
         //   3b) 没配 → 退回半径内按类型计数

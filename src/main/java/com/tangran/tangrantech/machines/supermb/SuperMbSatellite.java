@@ -71,7 +71,8 @@ public class SuperMbSatellite extends SlimefunItem implements InventoryBlock, En
                             int capacity, int energyPerCraft, int speed,
                             List<List<List<String>>> structure,
                             Map<String, TTSuperMultiBlockMachine.Expect> mapping,
-                            int[] coreOffset) {
+                            int[] coreOffset,
+                            com.tangran.tangrantech.machines.superblock.SuperBlocks.Dir baseDir) {
         super(group, item, rt, recipe);
         this.type = type == null ? "unknown" : type.toLowerCase(java.util.Locale.ROOT);
         this.inputSlots = inputSlots == null ? new int[0] : inputSlots.clone();
@@ -80,7 +81,7 @@ public class SuperMbSatellite extends SlimefunItem implements InventoryBlock, En
         this.capacity = Math.max(0, capacity);
         this.energyPerCraft = Math.max(0, energyPerCraft);
         this.speed = Math.max(1, speed);
-        this.structureModel = SuperStructure.compile(structure, mapping, coreOffset);
+        this.structureModel = SuperStructure.compile(structure, mapping, coreOffset, baseDir);
 
         createPreset(this, getItemName(), this::constructMenu);
 
@@ -255,7 +256,7 @@ public class SuperMbSatellite extends SlimefunItem implements InventoryBlock, En
     /** 该方块上的这台卫星，结构是否完整成形（没配 structure 视为不校验）。 */
     public boolean isFormed(Block core) {
         if (structureModel == null || structureModel.isEmpty()) return true;
-        return structureModel.isFormed(core.getLocation(), SuperStructure.smbDirOf(core.getLocation()));
+        return structureModel.isFormed(core.getLocation(), SuperMbRegistry.effectiveDir(core.getLocation()));
     }
 
     // ==================================================================
@@ -268,7 +269,7 @@ public class SuperMbSatellite extends SlimefunItem implements InventoryBlock, En
         // 结构判定
         if (structureModel != null && !structureModel.isEmpty()
                 && !structureModel.isFormed(block.getLocation(),
-                        SuperStructure.smbDirOf(block.getLocation()))) {
+                        SuperMbRegistry.effectiveDir(block.getLocation()))) {
             return;
         }
 

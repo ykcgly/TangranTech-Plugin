@@ -162,7 +162,7 @@ public final class LargeStructureFillScript implements NativeLifecycleScript {
 
         // 和投影/判定用同一个 dir（smbDirOf 做了 90° 顺时针补偿）——
         // 早先这里用没补偿的 dirOf，填充出来和投影差 90°
-        var dir = SuperStructure.smbDirOf(core.getLocation());
+        var dir = com.tangran.tangrantech.machines.supermb.SuperMbRegistry.effectiveDir(core.getLocation());
         List<SuperStructure.Cell> cells = model.scanCells(core.getLocation(), dir);
 
         List<SuperStructure.Cell> missing = new ArrayList<>();

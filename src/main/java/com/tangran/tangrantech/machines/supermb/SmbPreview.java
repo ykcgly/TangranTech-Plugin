@@ -115,7 +115,7 @@ public final class SmbPreview {
         }
         LAST.put(key, now);
 
-        var dir = SuperStructure.smbDirOf(core.getLocation());
+        var dir = SuperStructure.dirOf(core.getLocation());
 
         // ── 收集所有缺失格（主结构 + 卫星）──
         List<SuperStructure.Cell> missing = new ArrayList<>();
@@ -131,7 +131,7 @@ public final class SmbPreview {
                 // 卫星核心有自己的 TTHorizonDirection（放置时继承主体，通常一致，
                 // 但不该混用主体的 dir：一旦继承没成功或日后单独调过朝向，
                 // 拿主体的 dir 去画卫星会整体多转一个角度）。
-                var satDir = SuperStructure.smbDirOf(piece.coreLocation());
+                var satDir = SuperMbRegistry.effectiveDir(piece.coreLocation());
                 collectMissing(piece.model(), piece.coreLocation(), satDir, missing, false);   // 卫星核心要画
             }
         }

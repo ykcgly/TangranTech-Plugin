@@ -88,7 +88,7 @@ public final class SuperMbMachineLoader {
                             Math.max(0, s.getInt("capacity", 0)),
                             satEnergy,
                             Math.max(1, s.getInt("speed", 1)),
-                            structure, mr.map, mr.core);
+                            structure, mr.map, mr.core, readBaseDir(s));
                     sat.register(TT.plugin);
                     sats++;
                 } else {
@@ -139,7 +139,7 @@ public final class SuperMbMachineLoader {
                             mode,
                             com.tangran.tangrantech.native_scripts.NativeScriptRegistry
                                     .get(s.getString("script")),
-                            structure, mr.map, mr.core);
+                            structure, mr.map, mr.core, readBaseDir(s));
                     core.register(TT.plugin);
                     cores++;
                 }
@@ -152,4 +152,24 @@ public final class SuperMbMachineLoader {
         TT.plugin.getLogger().info(FILE + ": 核心 " + cores + "，卫星 " + sats
                 + "（注册 " + ok + "，跳过 " + skip + "）");
     }
+    /**
+     * 读 {@code base_dir}：该结构 yml 是在哪个朝向下导出的。
+     *
+     * <p>导出结构时玩家面朝哪，yml 里就是那个方向的字面坐标。引擎判定/投影/填充
+     * 拿到的是「机器实际朝向」，两者相差的部分才是真正要旋转的步数。
+     * 所以只要这里写对（north/east/south/west），无论玩家怎么摆，结构都能和配置一致。</p>
+     *
+     * <p>不写默认 north（历史 yml 都是朝北导出的）。</p>
+     */
+    private static com.tangran.tangrantech.machines.superblock.SuperBlocks.Dir readBaseDir(
+            org.bukkit.configuration.ConfigurationSection s) {
+        String raw = s.getString("base_dir", "north");
+        try {
+            return com.tangran.tangrantech.machines.superblock.SuperBlocks.Dir
+                    .valueOf(raw.trim().toUpperCase(java.util.Locale.ROOT));
+        } catch (Throwable t) {
+            return com.tangran.tangrantech.machines.superblock.SuperBlocks.Dir.NORTH;
+        }
+    }
+
 }

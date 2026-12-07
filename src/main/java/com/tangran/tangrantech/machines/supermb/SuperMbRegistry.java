@@ -66,6 +66,50 @@ public final class SuperMbRegistry {
         if (k != null) SATELLITES.remove(k);
     }
 
+    // ==================================================================
+    // 卫星 → 主体 绑定
+    // ==================================================================
+
+    /**
+     * 卫星坐标 → 它所属主体的坐标。
+     *
+     * <p>「不管卫星怎么放，结构都要和配置一致」的唯一可靠做法：
+     * 卫星的朝向**不来自它自己**，而是从主体继承。绑定由主体在解析
+     * {@code satellite_slots} 时写入（见 {@code SuperMbCore.satellitePieces}）。</p>
+     */
+    private static final Map<String, Location> SAT_TO_CORE = new ConcurrentHashMap<>();
+
+    /** 把某台卫星绑到主体上（主体解析槽位时调用，幂等）。 */
+    public static void bindSatellite(Location satLoc, Location coreLoc) {
+        String k = key(satLoc);
+        if (k == null || coreLoc == null) return;
+        SAT_TO_CORE.put(k, coreLoc.clone());
+    }
+
+    /** 该位置若是一台已绑定的卫星，返回它所属主体；否则 null。 */
+    public static Location coreOfSatellite(Location satLoc) {
+        String k = key(satLoc);
+        return k == null ? null : SAT_TO_CORE.get(k);
+    }
+
+    /**
+     * 这个位置的机器该用哪个朝向。
+     *
+     * <p>是卫星就用**主体**的朝向（卫星自己怎么放都无所谓）；
+     * 不是卫星（主体本身 / 独立放置）就用自己的。</p>
+     */
+    public static com.tangran.tangrantech.machines.superblock.SuperBlocks.Dir
+    effectiveDir(Location loc) {
+        Location core = coreOfSatellite(loc);
+        Location source = core != null ? core : loc;
+        return com.tangran.tangrantech.machines.superblock.SuperStructure.dirOf(source);
+    }
+
+    /** 清空全部条目（插件卸载时调用）。 */
+    public static void clearBindings() {
+        SAT_TO_CORE.clear();
+    }
+
     /** 当前索引条目数（诊断用）。 */
     public static int size() {
         return SATELLITES.size();

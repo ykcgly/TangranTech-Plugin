@@ -87,8 +87,26 @@ public final class SuperStructure {
 
     private final List<StructureBlock> blocks;
 
-    private SuperStructure(List<StructureBlock> blocks) {
+    /**
+     * yml 导出时的基准朝向。
+     *
+     * <p>yml 里的坐标是「玩家面朝某个方向搭完直接导出」的字面值，那个方向就是
+     * baseDir。引擎判定/投影/填充时传入的是<b>机器实际朝向</b>，
+     * 两者相差的部分才是真正要旋转的步数。</p>
+     *
+     * <p>这样无论 yml 是朝北、朝东还是朝南导出的，只要 base_dir 写对，
+     * 摆出来的结构就永远和配置一致 —— 不需要在代码里硬编码任何补偿。</p>
+     */
+    private final SuperBlocks.Dir baseDir;
+
+    private SuperStructure(List<StructureBlock> blocks, SuperBlocks.Dir baseDir) {
         this.blocks = List.copyOf(blocks);
+        this.baseDir = baseDir == null ? SuperBlocks.Dir.NORTH : baseDir;
+    }
+
+    /** 该结构配置的基准朝向。 */
+    public SuperBlocks.Dir baseDir() {
+        return baseDir;
     }
 
     /**
@@ -102,9 +120,17 @@ public final class SuperStructure {
     public static SuperStructure compile(List<List<List<String>>> structure,
                                          Map<String, TTSuperMultiBlockMachine.Expect> mapping,
                                          int[] coreOffset) {
+        return compile(structure, mapping, coreOffset, SuperBlocks.Dir.NORTH);
+    }
+
+    /** 带基准朝向的版本：yml 不是朝北导出时用它。 */
+    public static SuperStructure compile(List<List<List<String>>> structure,
+                                         Map<String, TTSuperMultiBlockMachine.Expect> mapping,
+                                         int[] coreOffset,
+                                         SuperBlocks.Dir baseDir) {
         List<StructureBlock> out = new ArrayList<>();
         if (structure == null || mapping == null || coreOffset == null || coreOffset.length < 3) {
-            return new SuperStructure(out);
+            return new SuperStructure(out, baseDir);
         }
         for (int l = 0; l < structure.size(); l++) {
             List<List<String>> rows = structure.get(l);
@@ -123,7 +149,7 @@ public final class SuperStructure {
                 }
             }
         }
-        return new SuperStructure(out);
+        return new SuperStructure(out, baseDir);
     }
 
     /** 基准朝向下的坐标表（不可变，含核心格）。 */
@@ -133,33 +159,6 @@ public final class SuperStructure {
 
     private static boolean isCore(StructureBlock b) {
         return b.x() == 0 && b.y() == 0 && b.z() == 0;
-    }
-
-    /**
-     * smb（super_mb_machine）专用的朝向读取：在 {@link #dirOf} 的基础上，
-     * 顺时针补偿 90°。
-     *
-     * <h2>为什么需要补偿</h2>
-     * <p>{@code super_mb_machine.yml} 里的结构是「朝东」视角导出的，而结构引擎
-     * 把 yml 字面坐标当作 <b>NORTH 基准</b>。两边差 90°，表现为：
-     * 玩家朝南放核心，实际搭好的结构相对投影顺时针偏了 90°。</p>
-     *
-     * <p>这里统一在读取端补偿，判定 / 投影 / 填充三条路径用的是同一个 dir，
-     * 不会出现「判定对、投影歪」的分裂。</p>
-     */
-    public static SuperBlocks.Dir smbDirOf(Location core) {
-        return cw(dirOf(core));
-    }
-
-    /** 顺时针转 90°（NORTH→EAST→SOUTH→WEST→NORTH）。 */
-    public static SuperBlocks.Dir cw(SuperBlocks.Dir d) {
-        if (d == null) return SuperBlocks.Dir.NORTH;
-        return switch (d) {
-            case NORTH -> SuperBlocks.Dir.EAST;
-            case EAST -> SuperBlocks.Dir.SOUTH;
-            case SOUTH -> SuperBlocks.Dir.WEST;
-            case WEST -> SuperBlocks.Dir.NORTH;
-        };
     }
 
     /** 核心放置时持久化的朝向；读不到或损坏时退化为 NORTH。 */
@@ -221,20 +220,35 @@ public final class SuperStructure {
     public List<MissingBlock> collectMissing(Location core, SuperBlocks.Dir dir) {
         List<MissingBlock> out = new ArrayList<>();
         if (core.getWorld() == null) return out;
+        SuperBlocks.Dir eff = effective(dir);
         for (StructureBlock b : blocks) {
-            Location loc = at(core, b, dir);
-            if (!matches(loc, b, dir)) out.add(new MissingBlock(loc, b.material(), b.sfId()));
+            Location loc = at(core, b, eff);
+            if (!matches(loc, b, eff)) out.add(new MissingBlock(loc, b.material(), b.sfId()));
         }
         return out;
+    }
+
+    /**
+     * 把「机器实际朝向」换算成「相对 baseDir 的旋转步数」。
+     *
+     * <p>例：baseDir=EAST、机器朝 SOUTH → 顺时针 1 步；
+     * baseDir=NORTH、机器朝 NORTH → 0 步（yml 原样）。</p>
+     */
+    public SuperBlocks.Dir effective(SuperBlocks.Dir actual) {
+        if (actual == null) return SuperBlocks.Dir.NORTH;
+        int diff = (actual.ordinal() - baseDir.ordinal() + 4) % 4;
+        return SuperBlocks.Dir.values()[diff];
     }
 
     /** 逐格快照，不早退（供大型结构填充棒统计缺失并补齐）。 */
     public List<Cell> scanCells(Location core, SuperBlocks.Dir dir) {
         List<Cell> out = new ArrayList<>();
         if (core.getWorld() == null) return out;
+        SuperBlocks.Dir eff = effective(dir);
         for (StructureBlock b : blocks) {
-            Location loc = at(core, b, dir);
-            out.add(new Cell(loc, b.material(), b.sfId(), b.blockData(), matches(loc, b, dir), isCore(b)));
+            Location loc = at(core, b, eff);
+            out.add(new Cell(loc, b.material(), b.sfId(), b.blockData(),
+                    matches(loc, b, eff), isCore(b)));
         }
         return out;
     }
@@ -242,8 +256,9 @@ public final class SuperStructure {
     /** 结构是否完整成形（含朝向旋转）。 */
     public boolean isFormed(Location core, SuperBlocks.Dir dir) {
         if (blocks.isEmpty() || core.getWorld() == null) return false;
+        SuperBlocks.Dir eff = effective(dir);
         for (StructureBlock b : blocks) {
-            if (!matches(at(core, b, dir), b, dir)) return false;
+            if (!matches(at(core, b, eff), b, eff)) return false;
         }
         return true;
     }

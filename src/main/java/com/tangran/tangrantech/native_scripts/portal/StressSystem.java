@@ -390,7 +390,7 @@ public final class StressSystem {
         if (coreItem == null || core == null) return null;
         var slot = coreItem.getSlots().get(slotName);
         if (slot == null) return null;
-        return slot.resolve(core.getLocation(), SuperStructure.smbDirOf(core.getLocation()));
+        return slot.resolve(core.getLocation(), SuperMbRegistry.effectiveDir(core.getLocation()));
     }
 
     /**
