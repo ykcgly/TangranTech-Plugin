@@ -8,6 +8,80 @@
 
 ---
 
+## 2.1.9 — 2026-12-08
+
+**主题：大型结构（super_mb_machine）的朝向系统重做 + 判定规则放宽。**
+
+### 朝向系统：收敛成唯一换算点
+
+之前朝向换算散落在十几个地方，各自为政，表现为「投影朝北实际朝东」「填完说结构不完整」
+「卫星方向半对半错」。这一版把它彻底收拢：
+
+- **`SuperStructure.at()`** 成为**全类唯一的坐标换算点**：外部一律传「机器实际朝向」，
+  内部减 `baseDir` 得到真正要旋转的步数。
+- **`SuperStructure.matches()`** 成为**唯一的方块状态旋转点**，与 `at()` 用同一个 `d`。
+- `checkStructure` / `collectMissing` / `scanCells` / `isFormed` / `cells` 不再各自算 `effective`。
+
+### 新增 `base_dir`：yml 的导出朝向
+
+`super_mb_machine.yml` 里每个结构可写 `base_dir`（`north/east/south/west`，默认 `north`），
+表示这份 yml 是玩家朝哪个方向搭完导出的。三个开凿者结构都写 `east`（发射口朝东导出）。
+
+`effective(actual) = (actual - baseDir) 取模 4`，于是无论 yml 朝哪导出、玩家朝哪放，
+摆出来的结构恒等于配置。
+
+### 判定规则：只认材质 + 形态
+
+**投影和填充棒严格按 `block_data` 摆**（玩家照投影搭就能搭出一模一样），
+**判定只认「这个位置有没有该有的方块」**：
+
+| 参与比对 | 忽略 |
+|---|---|
+| 材质 | `facing`（楼梯/漏斗朝哪） |
+| `type`（半砖 bottom/top） | `shape`（楼梯内/外角） |
+| `half`（楼梯上/下半） | `axis` / 四向连接 / `waterlogged` |
+| 粘液 id | `powered` / `triggered` / `slot_*_occupied` |
+
+玩家自己搭时放歪朝向也算数。`type` / `half` 保留是因为它们决定「占哪半格」，
+属于「有没有放对」而不是「朝哪放」。
+
+### 卫星：朝向只认主体
+
+- `SuperMbCore` 解析 `satellite_slots` 时调 `SuperMbRegistry.bindSatellite`，
+  建立「卫星坐标 → 主体坐标」映射。
+- `SuperMbRegistry.effectiveDir(loc)`：是卫星就取主体的 `dirOf`，否则取自己的。
+- 卫星**怎么放都不影响**：位置由 offset 定，结构朝向由主体定。
+
+### `dirOf` 优先读方块 facing
+
+`dirOf` 的优先级改为：**方块自身 `facing`** → `TTHorizonDirection` → `NORTH`。
+
+发射器/雕纹书架/钟这些有朝向的方块，玩家放的时候朝向就定了，读它最直观。
+之前只读持久化数据，一旦没写进去（旧核心/写入失败），朝向永远 NORTH。
+
+朝向读取加了 **BlockData 指纹缓存**，不再每 tick 读方块。
+
+### 投影
+
+- **默认显示全部未完成层**（原来默认只画最低一层，看着就是「残缺投影」）。
+- **`MAX_CELLS` 48 → 128**（开凿者主体有效格就上百，48 会截成半截）。
+- `Cell` 直接携带**已按当前朝向旋转好的 `block_data`**，`SmbPreview` / `placeSmbCell`
+  不再各自二次旋转（按钮朝错方向就是这个导致的）。
+
+### 其他
+
+- `fromYaw` 修正 MC 的 yaw 约定：`yaw 0 = 南`、`90 = 西`、`180 = 北`、`270 = 东`
+  （旧实现按数学角度写，整体差 180°）。
+- `SuperMbCore` 的结构检查节流（对齐 superblock）：未成形 20 tick / 成形后 500 tick
+  各扫一次，且只在玩家 48 格内 —— 之前 script 型核心每 tick 无条件全量扫描。
+- 拉杆连点节流 90ms + 进度条增量更新。
+- 未通电的地形探测器不可选定（列表标注 + 点击二次校验）。
+- 探测器被拆后立即失效（材质 / sfId / owner 三重校验）。
+- 删掉 `SuperMbSatellite.inheritDirectionFromNearbyCore`（被 `effectiveDir` 取代）；
+  保留 `invalidateDir` / `invalidateCache` / `isDynamicState` / `stripDynamic` 作为备用 API。
+
+---
+
 ## 2.1.7 补丁 — 2026-11-29
 
 > 本轮全部来自实机反馈，按「玩家看到的现象 → 根因 → 改动」记录。
