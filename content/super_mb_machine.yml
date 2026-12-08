@@ -16,6 +16,7 @@
 #  6 宽 × 6 高 × 3 深
 # ==================================================================
 TR_KZZ:
+  base_dir: east          # yml 是「发射口朝东」视角导出的
   role: core
   mode: script
   script: 传送门/开凿者
@@ -133,6 +134,7 @@ TR_KZZ:
 #  3 宽 × 4 高 × 3 深；右键拉杆提供糖力
 # ==================================================================
 TR_KZZYL:
+  base_dir: east          # yml 是「发射口朝东」视角导出的
   role: satellite
   type: stress
   item_group: Tr_csmjq
@@ -205,6 +207,7 @@ TR_KZZYL:
 #  3 宽 × 3 高 × 3 深；产物直接进雕纹书架
 # ==================================================================
 TR_KZZSJ:
+  base_dir: east          # yml 是「发射口朝东」视角导出的
   role: satellite
   type: collector
   item_group: Tr_csmjq

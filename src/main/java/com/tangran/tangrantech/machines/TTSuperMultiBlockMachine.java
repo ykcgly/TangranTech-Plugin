@@ -224,18 +224,24 @@ public class TTSuperMultiBlockMachine extends TTRecipeMachine {
         // 材质必须对
         if (actual.getType() != want) return false;
 
-        // 配了 block_data 就再比状态（楼梯朝向 / 漏斗方向 / 滴水石锥方向等）
+        // ── 状态比对规则（YG 定）────────────────────────────────────────
+        // 投影和填充棒严格按 block_data 摆，玩家照着搭就能搭出一模一样的结构。
+        // 但**判定**只认「这个位置上有没有该有的方块」：
+        //   楼梯朝哪、漏斗朝哪、墙怎么连、滴水锥哪一段 —— 一律不管。
+        // 玩家自己搭时放歪了朝向也算数，只要位置和材质对就行。
+        //
+        // 唯一保留的是「形态」类状态：
+        //   · type —— 半砖 bottom / top（决定占哪半格）
+        //   · half —— 楼梯 / 活板门 top / bottom
+        // 这两个不是「朝向」而是「到底放了半个还是整个、放上还是放下」，
+        // 属于「有没有放对」而不是「朝哪放」。
         String wantData = expect.blockData();
         if (wantData != null && !wantData.isBlank()) {
             try {
-                String rotated = rotateBlockData(wantData, dir);
                 String gotData = actual.getBlockData().getAsString();
-                // 忽略命名空间前缀差异（1.13+ 统一是 minecraft:，但老 yml 可能没写）；
-                // 再剔除 powered / triggered / slot_N_occupied 这类运行时状态
-                return normalizeData(stripDynamic(gotData))
-                        .equals(normalizeData(stripDynamic(rotated)));
+                return keepShapeStates(gotData).equals(keepShapeStates(wantData));
             } catch (Throwable ignored) {
-                return false;
+                return true;   // 状态读不出来就当材质对
             }
         }
         return true;
@@ -258,6 +264,33 @@ public class TTSuperMultiBlockMachine extends TTRecipeMachine {
      * 雕纹书架塞了物品 {@code slot_N_occupied} 就变 true、漏斗没红石时
      * {@code enabled} 是 true…… 拿它们判定会让「明明摆对了」的结构判失败。</p>
      */
+    /**
+     * 判定时忽略的状态键。
+     *
+     * <p>分两类：</p>
+     *
+     * <h3>① 运行时状态（玩家一操作就变）</h3>
+     * <p>{@code powered}（按钮按一下）、{@code triggered}（发射器触发过）、
+     * {@code enabled}（漏斗失去红石）、{@code extended}（活塞）、
+     * {@code slot_N_occupied}（雕纹书架塞了物品）…</p>
+     *
+     * <h3>② 环境衍生状态（由相邻方块 / 邻居自动算，玩家改不了）</h3>
+     * <p>{@code shape}（楼梯内/外角，由 facing + 相邻自动得出）、
+     * {@code up}（墙要不要向上延伸，看上面有没有墙）、
+     * {@code east/west/north/south}（墙 / 栅栏 / 玻璃板 / 红石线的四向连接，
+     * 完全取决于旁边有没有方块）…</p>
+     *
+     * <p><b>第二类是之前「只有某个方向能搭完」的元凶</b>：结构转 90° 后
+     * 楼梯的 {@code shape=inner_left} 按方位变了（实际该是 {@code inner_right}），
+     * 而 {@code rotateBlockDataFor} 不处理 shape，于是判定永远对不上。
+     * 其实玩家摆楼梯时 shape 由游戏自动算，他根本没有控制权 ——
+     * 拿它判定毫无意义。</p>
+     *
+     * <p>现在只比对玩家真正能决定的东西：{@code facing}（朝向）、
+     * {@code half} / {@code type}（上下半）、{@code face}（按钮挂载面）、
+     * {@code attachment}（钟的挂载）、{@code thickness} / {@code vertical_direction}
+     * （滴水石锥形状）、{@code waterlogged}（是否含水）。</p>
+     */
     private static boolean isDynamicState(String key) {
         return key.equals("powered")
                 || key.equals("triggered")
@@ -266,7 +299,53 @@ public class TTSuperMultiBlockMachine extends TTRecipeMachine {
                 || key.equals("locked")
                 || key.equals("in_wall")
                 || key.startsWith("slot_")
-                || key.endsWith("_occupied");
+                || key.endsWith("_occupied")
+                // 环境衍生：邻居/相邻方块自动决定，玩家无法控制
+                || key.equals("shape")
+                || key.equals("up")
+                || key.equals("east")
+                || key.equals("west")
+                || key.equals("north")
+                || key.equals("south");
+    }
+
+    /**
+     * 判定时是否关心这个状态键。
+     *
+     * <p>只保留「形态」：半砖的 {@code type}、楼梯/活板门的 {@code half}。
+     * 其它（{@code facing} / {@code shape} / {@code axis} / 四向连接 / {@code waterlogged}）
+     * 全部忽略 —— 玩家照投影搭能搭对，自己随便搭放歪了也算数。</p>
+     */
+    private static boolean isShapeState(String key) {
+        return key.equals("type") || key.equals("half");
+    }
+
+    /**
+     * 只保留「形态」状态，其余全部剔除，用于判定比对。
+     *
+     * <p>例：{@code minecraft:deepslate_tile_stairs[facing=north,half=bottom,shape=straight,waterlogged=false]}
+     * 归一化后只剩 {@code minecraft:deepslate_tile_stairs[half=bottom]}，
+     * 于是「朝东放的下半砖楼梯」和「朝北放的下半砖楼梯」判定相同。</p>
+     */
+    private static String keepShapeStates(String blockData) {
+        if (blockData == null) return "";
+        int lb = blockData.indexOf('[');
+        int rb = blockData.lastIndexOf(']');
+        if (lb < 0 || rb <= lb) return normalizeData(blockData);
+
+        String head = normalizeData(blockData.substring(0, lb));
+        String body = blockData.substring(lb + 1, rb);
+        StringBuilder kept = new StringBuilder();
+        for (String part : body.split(",")) {
+            String t = part.trim();
+            int eq = t.indexOf('=');
+            if (eq < 0) continue;
+            String k = t.substring(0, eq).trim();
+            if (!isShapeState(k)) continue;
+            if (kept.length() > 0) kept.append(',');
+            kept.append(t);
+        }
+        return kept.length() == 0 ? head : head + "[" + kept + "]";
     }
 
     /** 剔除动态状态，只留「形状 / 朝向」这类静态属性。 */

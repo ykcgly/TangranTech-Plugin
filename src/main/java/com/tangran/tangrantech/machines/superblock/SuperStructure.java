@@ -69,6 +69,8 @@ public final class SuperStructure {
     /**
      * 结构里的一格。
      *
+     * @param wantBlockData 该格期望的方块状态，<b>已按当前机器朝向旋转完毕</b>，
+     *                      直接用即可（不要再次旋转）
      * @param core 是否是「核心格」—— 核心的朝向由玩家放置时决定，
      *             填充不能改它的 block_data，投影也不该画它（它已经在位）
      */
@@ -330,9 +332,22 @@ public final class SuperStructure {
     public List<Cell> scanCells(Location core, SuperBlocks.Dir dir) {
         List<Cell> out = new ArrayList<>();
         if (core.getWorld() == null) return out;
+        SuperBlocks.Dir d = effective(dir);
         for (StructureBlock b : blocks) {
             Location loc = at(core, b, dir);
-            out.add(new Cell(loc, b.material(), b.sfId(), b.blockData(),
+            // Cell 里的 wantBlockData 直接给「已经按当前朝向旋转好的最终状态」——
+            // 投影和填充拿到什么就放什么，不需要（也不应该）自己再转一次。
+            // 之前两边各自调 rotateBlockDataFor 而且传的 dir 不一致，
+            // 结果位置对、方块朝向错（按钮朝错方向就是这么来的）。
+            String bd = b.blockData();
+            if (bd != null && !bd.isBlank()) {
+                try {
+                    bd = TTSuperMultiBlockMachine.rotateBlockDataFor(bd, d);
+                } catch (Throwable ignored) {
+                    // 转不了就用原样
+                }
+            }
+            out.add(new Cell(loc, b.material(), b.sfId(), bd,
                     matches(loc, b, dir), isCore(b)));
         }
         return out;

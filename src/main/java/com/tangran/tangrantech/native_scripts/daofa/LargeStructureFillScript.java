@@ -160,10 +160,13 @@ public final class LargeStructureFillScript implements NativeLifecycleScript {
             return;
         }
 
-        // 和投影/判定用同一个 dir（smbDirOf 做了 90° 顺时针补偿）——
-        // 早先这里用没补偿的 dirOf，填充出来和投影差 90°
-        var dir = com.tangran.tangrantech.machines.supermb.SuperMbRegistry.effectiveDir(core.getLocation());
-        List<SuperStructure.Cell> cells = model.scanCells(core.getLocation(), dir);
+        // 两个值要分清：
+        //   actual —— 机器实际朝向，交给 scanCells（它内部会减 baseDir 换成旋转步数）
+        //   eff    —— 已经换算好的旋转步数，交给 placeSmbCell
+        //             （rotateBlockDataFor 不会自己减 baseDir，传 actual 会多转）
+        var actual = com.tangran.tangrantech.machines.supermb.SuperMbRegistry.effectiveDir(core.getLocation());
+        var eff = model.effective(actual);
+        List<SuperStructure.Cell> cells = model.scanCells(core.getLocation(), actual);
 
         List<SuperStructure.Cell> missing = new ArrayList<>();
         for (SuperStructure.Cell c : cells) {
@@ -222,7 +225,7 @@ public final class LargeStructureFillScript implements NativeLifecycleScript {
 
         int placed = 0;
         for (SuperStructure.Cell c : missing) {
-            if (placeSmbCell(c, dir)) placed++;
+            if (placeSmbCell(c, eff)) placed++;
         }
         player.sendMessage(creative
                 ? "§a" + PREFIX + "搭建完成（创造模式 · 一键填充）"
@@ -265,6 +268,12 @@ public final class LargeStructureFillScript implements NativeLifecycleScript {
     }
 
     /** 摆一格：先 setType，再写粘液数据。 */
+    /**
+     * 摆一格。
+     *
+     * <p>{@code dir} 参数已不再用于旋转方块状态 —— {@link SuperStructure.Cell#wantBlockData()}
+     * 本身就已经是「按当前朝向旋转好的最终状态」。保留参数是为了签名稳定。</p>
+     */
     private static boolean placeSmbCell(SuperStructure.Cell c,
                                         com.tangran.tangrantech.machines.superblock.SuperBlocks.Dir dir) {
         try {
@@ -281,10 +290,8 @@ public final class LargeStructureFillScript implements NativeLifecycleScript {
                 String bd = c.wantBlockData();
                 if (bd != null && !bd.isBlank()) {
                     try {
-                        // yml 里记的是基准朝向下的状态，放置时按机器朝向旋转
-                        String rotated = com.tangran.tangrantech.machines.TTSuperMultiBlockMachine
-                                .rotateBlockDataFor(bd, dir);
-                        org.bukkit.block.data.BlockData data = Bukkit.createBlockData(rotated);
+                        // Cell 里的状态已经按当前朝向旋转好，直接 setBlockData
+                        org.bukkit.block.data.BlockData data = Bukkit.createBlockData(bd);
                         if (block.getBlockData() != data) {
                             block.setBlockData(data, false);
                             changed = true;

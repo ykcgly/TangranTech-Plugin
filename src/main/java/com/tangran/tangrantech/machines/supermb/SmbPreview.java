@@ -43,7 +43,14 @@ import org.joml.Vector3f;
 public final class SmbPreview {
 
     /** 单次最多画多少格。 */
-    private static final int MAX_CELLS = 48;
+    /**
+     * 单次最多画多少格。
+     *
+     * <p>开凿者主体 6×6×3 有效格约 100 格上下（含卫星更多），
+     * 48 会把整层截断成半截 —— 这也是投影看着「缺一块」的原因之一。
+     * 提到 128，实测 128 格 ×2 实体（方块+文字）仍在可接受范围。</p>
+     */
+    private static final int MAX_CELLS = 128;
 
     /** 两次扫描的最小间隔（毫秒）。增量更新不会闪烁，这个只防高频重扫。 */
     private static final long REFRESH_MS = 400L;
@@ -148,10 +155,11 @@ public final class SmbPreview {
 
         int state = layerOf(core);
         int showY;
-        if (state == Integer.MIN_VALUE) {
-            showY = ys.length > 0 ? ys[0] : Integer.MIN_VALUE;       // 自动：最低未完成层
-        } else if (state == SHOW_ALL) {
-            showY = Integer.MIN_VALUE;                                // 全部层
+        if (state == Integer.MIN_VALUE || state == SHOW_ALL) {
+            // 默认显示**全部**未完成格。
+            // 之前默认只画最低一层，玩家一眼看过去就是「投影缺一半」——
+            // 结构有好几层时根本判断不出整体形状。想逐层看就右键切层。
+            showY = Integer.MIN_VALUE;
         } else {
             showY = (state >= 0 && state < ys.length) ? ys[state] : ys[0];
         }
@@ -189,11 +197,10 @@ public final class SmbPreview {
             // 玩家不用去读悬浮文字就知道该放成什么样
             org.bukkit.block.data.BlockData previewData;
             try {
+                // Cell 里的 wantBlockData 已按当前朝向旋转好，直接用
                 String wantData = c.wantBlockData();
                 if (wantData != null && !wantData.isBlank()) {
-                    String rotated = com.tangran.tangrantech.machines.TTSuperMultiBlockMachine
-                            .rotateBlockDataFor(wantData, dir);
-                    previewData = org.bukkit.Bukkit.createBlockData(rotated);
+                    previewData = org.bukkit.Bukkit.createBlockData(wantData);
                 } else {
                     previewData = finalMat.createBlockData();
                 }
