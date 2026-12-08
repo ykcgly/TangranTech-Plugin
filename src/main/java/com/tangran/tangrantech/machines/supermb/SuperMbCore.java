@@ -79,6 +79,25 @@ public class SuperMbCore extends SlimefunItem implements InventoryBlock, EnergyN
         return block.getWorld().getName() + ":" + block.getX() + ":" + block.getY() + ":" + block.getZ();
     }
 
+    /**
+     * 清掉某台核心的节流状态与成形缓存。
+     *
+     * <p>当前没有调用点（tick 自己会按间隔重算），但核心被拆 / 结构大改时
+     * 主动清一下能立刻反映变化，留作 API。</p>
+     */
+    public static void invalidateCache(Block block) {
+        if (block == null) return;
+        String k = cacheKey(block);
+        TICK_COUNT.remove(k);
+        FORMED_CACHE.remove(k);
+    }
+
+    /** 清空全部核心缓存（reload / 世界卸载时可用）。 */
+    public static void invalidateAllCaches() {
+        TICK_COUNT.clear();
+        FORMED_CACHE.clear();
+    }
+
     /** 结构是否完整（读缓存，O(1)）。低频检查结果由 tick 维护。 */
     public static boolean isFormedCached(Block block) {
         if (block == null) return false;
@@ -140,13 +159,6 @@ public class SuperMbCore extends SlimefunItem implements InventoryBlock, EnergyN
         }
     }
 
-    /** 核心被拆 / 结构变动时清掉缓存。 */
-    public static void invalidateCache(Block block) {
-        if (block == null) return;
-        String k = cacheKey(block);
-        TICK_COUNT.remove(k);
-        FORMED_CACHE.remove(k);
-    }
 
     private static final String DATA_READY = "SMB_READY";
 

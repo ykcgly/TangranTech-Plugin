@@ -208,9 +208,20 @@ public final class SuperStructure {
         return result;
     }
 
-    /** 朝向缓存失效（方块被拆 / 换方向时可用）。 */
+
+    /**
+     * 让某格的朝向缓存失效。
+     *
+     * <p>当前没有调用点（朝向缓存的 key 带 BlockData 指纹，方块一变自动失效），
+     * 但方块被拆 / 结构重设时主动清一下更稳，留作 API。</p>
+     */
     public static void invalidateDir(Location loc) {
         if (loc != null) DIR_CACHE.remove(dirKey(loc));
+    }
+
+    /** 整张朝向缓存清空（reload / 世界卸载时可用）。 */
+    public static void invalidateAllDirs() {
+        DIR_CACHE.clear();
     }
 
     private static SuperBlocks.Dir dirOfUncached(Location core, String fingerprint) {

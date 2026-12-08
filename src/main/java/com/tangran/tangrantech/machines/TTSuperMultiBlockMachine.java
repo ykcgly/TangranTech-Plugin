@@ -264,33 +264,16 @@ public class TTSuperMultiBlockMachine extends TTRecipeMachine {
      * 雕纹书架塞了物品 {@code slot_N_occupied} 就变 true、漏斗没红石时
      * {@code enabled} 是 true…… 拿它们判定会让「明明摆对了」的结构判失败。</p>
      */
-    /**
-     * 判定时忽略的状态键。
-     *
-     * <p>分两类：</p>
-     *
-     * <h3>① 运行时状态（玩家一操作就变）</h3>
-     * <p>{@code powered}（按钮按一下）、{@code triggered}（发射器触发过）、
-     * {@code enabled}（漏斗失去红石）、{@code extended}（活塞）、
-     * {@code slot_N_occupied}（雕纹书架塞了物品）…</p>
-     *
-     * <h3>② 环境衍生状态（由相邻方块 / 邻居自动算，玩家改不了）</h3>
-     * <p>{@code shape}（楼梯内/外角，由 facing + 相邻自动得出）、
-     * {@code up}（墙要不要向上延伸，看上面有没有墙）、
-     * {@code east/west/north/south}（墙 / 栅栏 / 玻璃板 / 红石线的四向连接，
-     * 完全取决于旁边有没有方块）…</p>
-     *
-     * <p><b>第二类是之前「只有某个方向能搭完」的元凶</b>：结构转 90° 后
-     * 楼梯的 {@code shape=inner_left} 按方位变了（实际该是 {@code inner_right}），
-     * 而 {@code rotateBlockDataFor} 不处理 shape，于是判定永远对不上。
-     * 其实玩家摆楼梯时 shape 由游戏自动算，他根本没有控制权 ——
-     * 拿它判定毫无意义。</p>
-     *
-     * <p>现在只比对玩家真正能决定的东西：{@code facing}（朝向）、
-     * {@code half} / {@code type}（上下半）、{@code face}（按钮挂载面）、
-     * {@code attachment}（钟的挂载）、{@code thickness} / {@code vertical_direction}
-     * （滴水石锥形状）、{@code waterlogged}（是否含水）。</p>
-     */
+
+    // ==================================================================
+    // 运行时状态清单（当前判定不走这里，保留备用）
+    // ==================================================================
+    //
+    // 现在的判定规则是「只比材质 + 形态（type/half）」，见 keepShapeStates。
+    // 下面这套是「严格模式」的遗留：剔除运行时状态、其余全比。
+    // 将来如果要做「严格结构校验」开关，直接切回来即可。
+
+    /** 会随玩家操作实时变化的运行时状态（不是结构形状）。 */
     private static boolean isDynamicState(String key) {
         return key.equals("powered")
                 || key.equals("triggered")
@@ -299,14 +282,30 @@ public class TTSuperMultiBlockMachine extends TTRecipeMachine {
                 || key.equals("locked")
                 || key.equals("in_wall")
                 || key.startsWith("slot_")
-                || key.endsWith("_occupied")
-                // 环境衍生：邻居/相邻方块自动决定，玩家无法控制
-                || key.equals("shape")
-                || key.equals("up")
-                || key.equals("east")
-                || key.equals("west")
-                || key.equals("north")
-                || key.equals("south");
+                || key.endsWith("_occupied");
+    }
+
+    /** 严格模式用：剔除运行时状态，其余全部保留。 */
+    private static String stripDynamic(String blockData) {
+        if (blockData == null) return null;
+        int lb = blockData.indexOf('[');
+        int rb = blockData.lastIndexOf(']');
+        if (lb < 0 || rb <= lb) return blockData;
+
+        String head = blockData.substring(0, lb);
+        String body = blockData.substring(lb + 1, rb);
+        StringBuilder out = new StringBuilder(head).append('[');
+        boolean first = true;
+        for (String part : body.split(",")) {
+            String t = part.trim();
+            int eq = t.indexOf('=');
+            String k = eq < 0 ? t : t.substring(0, eq).trim();
+            if (isDynamicState(k)) continue;
+            if (!first) out.append(',');
+            out.append(t);
+            first = false;
+        }
+        return out.append(']').toString();
     }
 
     /**
@@ -348,28 +347,6 @@ public class TTSuperMultiBlockMachine extends TTRecipeMachine {
         return kept.length() == 0 ? head : head + "[" + kept + "]";
     }
 
-    /** 剔除动态状态，只留「形状 / 朝向」这类静态属性。 */
-    private static String stripDynamic(String blockData) {
-        if (blockData == null) return null;
-        int lb = blockData.indexOf('[');
-        int rb = blockData.lastIndexOf(']');
-        if (lb < 0 || rb <= lb) return blockData;
-
-        String head = blockData.substring(0, lb);
-        String body = blockData.substring(lb + 1, rb);
-        StringBuilder out = new StringBuilder(head).append('[');
-        boolean first = true;
-        for (String part : body.split(",")) {
-            String t = part.trim();
-            int eq = t.indexOf('=');
-            String k = eq < 0 ? t : t.substring(0, eq).trim();
-            if (isDynamicState(k)) continue;
-            if (!first) out.append(',');
-            out.append(t);
-            first = false;
-        }
-        return out.append(']').toString();
-    }
 
     /** 把「基准朝向 NORTH 下的方块状态」按 {@code dir} 旋转。 */
     private static String rotateBlockData(String blockData,

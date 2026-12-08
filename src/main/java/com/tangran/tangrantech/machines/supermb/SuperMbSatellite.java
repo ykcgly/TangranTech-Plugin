@@ -85,21 +85,17 @@ public class SuperMbSatellite extends SlimefunItem implements InventoryBlock, En
 
         createPreset(this, getItemName(), this::constructMenu);
 
-        // 卫星的朝向要跟主体一致：三块是一个整体，satellite_slots 里的偏移是按主体
-        // 朝向旋转出来的。如果按玩家放置卫星时的 yaw 记录，玩家从别处走过来放下卫星，
-        // 方向就会和主体错开，投影与结构判定整体歪掉。
-        // 所以先找附近已有主体（任何带 TTHorizonDirection 的核心），继承它的朝向；
-        // 找不到（卫星单独放置）才回落到玩家朝向。
+        // 卫星也记一下自己的朝向（非 Directional 方块时的兜底来源）。
+        // 真正决定卫星结构朝向的是主体 —— 见 SuperMbRegistry.effectiveDir，
+        // 那边通过 bindSatellite 建立的「卫星→主体」映射拿到主体的 dirOf。
+        // 所以这里不需要再去找附近主体继承朝向。
         addItemHandler(new io.github.thebusybiscuit.slimefun4.core.handlers.BlockPlaceHandler(false) {
             @Override
             public void onPlayerPlace(org.bukkit.event.block.BlockPlaceEvent e) {
-                com.tangran.tangrantech.machines.superblock.SuperBlocks.Dir inherited =
-                        inheritDirectionFromNearbyCore(e.getBlock());
                 com.tangran.tangrantech.machines.superblock.SuperBlocks.onCorePlaced(
                         e.getBlock().getLocation(),
-                        inherited != null ? inherited
-                                : com.tangran.tangrantech.machines.superblock.SuperBlocks.Dir.fromYaw(
-                                        e.getPlayer().getLocation().getYaw()));
+                        com.tangran.tangrantech.machines.superblock.SuperBlocks.Dir.fromYaw(
+                                e.getPlayer().getLocation().getYaw()));
             }
         });
 
@@ -477,36 +473,6 @@ public class SuperMbSatellite extends SlimefunItem implements InventoryBlock, En
         } catch (Throwable ignored) {
             // 下次重试
         }
-    }
-    /**
-     * 就近继承主体朝向：扫描核心周围 12 格内的方块，返回第一个带
-     * {@code TTHorizonDirection} 的方块朝向。卫星放置时用它对齐主体。
-     *
-     * <p>只在放置瞬间跑一次，4225 次方块查询可接受。</p>
-     */
-    private static com.tangran.tangrantech.machines.superblock.SuperBlocks.Dir
-    inheritDirectionFromNearbyCore(Block placed) {
-        try {
-            org.bukkit.World w = placed.getWorld();
-            if (w == null) return null;
-            org.bukkit.Location base = placed.getLocation();
-            for (int dy = -6; dy <= 6; dy++) {
-                for (int dx = -12; dx <= 12; dx++) {
-                    for (int dz = -12; dz <= 12; dz++) {
-                        Block b = w.getBlockAt(base.getBlockX() + dx, base.getBlockY() + dy, base.getBlockZ() + dz);
-                        if (b.equals(placed)) continue;
-                        String s = com.xzavier0722.mc.plugin.slimefun4.storage.util.StorageCacheUtils
-                                .getData(b.getLocation(), "TTHorizonDirection");
-                        if (s != null && !s.isEmpty()) {
-                            return com.tangran.tangrantech.machines.superblock.SuperBlocks.Dir.valueOf(s);
-                        }
-                    }
-                }
-            }
-        } catch (Throwable ignored) {
-            // 拿不到就回落到玩家朝向
-        }
-        return null;
     }
 
     /**
