@@ -1,5 +1,6 @@
 package com.tangran.tangrantech.machines.superblock;
 
+import com.tangran.tangrantech.TT;
 import com.tangran.tangrantech.machines.TTSuperMultiBlockMachine;
 import com.xzavier0722.mc.plugin.slimefun4.storage.util.StorageCacheUtils;
 import java.util.ArrayList;
@@ -173,7 +174,44 @@ public final class SuperStructure {
      *   <li>都没有 → NORTH。</li>
      * </ol>
      */
+    /**
+     * 朝向读取缓存：key = world:x:y:z，value = [dir 序号, 方块 BlockData 指纹]。
+     *
+     * <p>tick 里每台机器每刻都会问一次朝向，每格都去 getBlockData() 太浪费。
+     * 用 BlockData 的字符串做指纹，方块状态变了自动失效。</p>
+     */
+    private static final java.util.Map<String, String[]> DIR_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private static String dirKey(Location loc) {
+        return loc.getWorld().getName() + ":" + loc.getBlockX() + ":"
+                + loc.getBlockY() + ":" + loc.getBlockZ();
+    }
+
     public static SuperBlocks.Dir dirOf(Location core) {
+        String k = dirKey(core);
+        String fingerprint;
+        try {
+            fingerprint = core.getBlock().getBlockData().getAsString();
+        } catch (Throwable t) {
+            fingerprint = "?";
+        }
+        String[] cached = DIR_CACHE.get(k);
+        if (cached != null && cached[1].equals(fingerprint)) {
+            return SuperBlocks.Dir.valueOf(cached[0]);
+        }
+
+        SuperBlocks.Dir result = dirOfUncached(core, fingerprint);
+        DIR_CACHE.put(k, new String[]{result.name(), fingerprint});
+        if (DIR_CACHE.size() > 1024) DIR_CACHE.clear();
+        return result;
+    }
+
+    /** 朝向缓存失效（方块被拆 / 换方向时可用）。 */
+    public static void invalidateDir(Location loc) {
+        if (loc != null) DIR_CACHE.remove(dirKey(loc));
+    }
+
+    private static SuperBlocks.Dir dirOfUncached(Location core, String fingerprint) {
         // ① 方块自身的朝向
         try {
             org.bukkit.block.Block b = core.getBlock();
@@ -193,8 +231,8 @@ public final class SuperStructure {
 
         // ② 放置时持久化的朝向
         try {
-            String s = StorageCacheUtils.getData(core, "TTHorizonDirection");
-            if (s != null && !s.isEmpty()) return SuperBlocks.Dir.valueOf(s);
+            String v = StorageCacheUtils.getData(core, "TTHorizonDirection");
+            if (v != null && !v.isEmpty()) return SuperBlocks.Dir.valueOf(v);
         } catch (Throwable ignored) {
             // 走兜底
         }
@@ -203,29 +241,46 @@ public final class SuperStructure {
         return SuperBlocks.Dir.NORTH;
     }
 
+
+
     /** 把一格旋到指定朝向并换成世界绝对坐标。 */
-    private static Location at(Location core, StructureBlock b, SuperBlocks.Dir dir) {
+    /**
+     * 结构格 → 世界坐标。<b>这里是全类唯一的 baseDir 换算点</b>。
+     *
+     * <p>所有对外方法接收的都是「机器的实际朝向」（比如玩家朝东放就是 EAST），
+     * 由本方法内部减去 baseDir 得到真正要旋转的步数。外部调用方
+     * <b>不需要也不应该</b>自己再算一次 effective —— 之前就是因为有的方法算了、
+     * 有的没算（checkStructure / cells 漏了），才出现「判定对但提示错、
+     * 填了一半又说没填」这种半对半错。</p>
+     */
+    private Location at(Location core, StructureBlock b, SuperBlocks.Dir actualDir) {
+        SuperBlocks.Dir d = effective(actualDir);
         return new Location(core.getWorld(),
-                core.getBlockX() + dir.rx(b.x(), b.y(), b.z()),
+                core.getBlockX() + d.rx(b.x(), b.y(), b.z()),
                 core.getBlockY() + b.y(),
-                core.getBlockZ() + dir.rz(b.x(), b.y(), b.z()));
+                core.getBlockZ() + d.rz(b.x(), b.y(), b.z()));
     }
 
     /** 旋转后的结构格（排除核心），供 {@link SuperBlocks} 建档。 */
-    public Map<SuperBlocks.Off, TTSuperMultiBlockMachine.Expect> cells(SuperBlocks.Dir dir) {
+    public Map<SuperBlocks.Off, TTSuperMultiBlockMachine.Expect> cells(SuperBlocks.Dir actualDir) {
         Map<SuperBlocks.Off, TTSuperMultiBlockMachine.Expect> map = new LinkedHashMap<>();
+        SuperBlocks.Dir d = effective(actualDir);
         for (StructureBlock b : blocks) {
             if (isCore(b)) continue;   // 对齐 RSC blockParts.remove(corePos)
-            map.put(new SuperBlocks.Off(dir.rx(b.x(), b.y(), b.z()), b.y(),
-                            dir.rz(b.x(), b.y(), b.z())),
+            map.put(new SuperBlocks.Off(d.rx(b.x(), b.y(), b.z()), b.y(),
+                            d.rz(b.x(), b.y(), b.z())),
                     b.expect());
         }
         return map;
     }
 
-    /** 该格当前是否符合期望。 */
-    private static boolean matches(Location loc, StructureBlock b, SuperBlocks.Dir dir) {
-        return TTSuperMultiBlockMachine.matchesBlock(loc.getBlock(), b.expect(), dir);
+    /**
+     * 该格当前是否符合期望。方块状态的旋转同样在这里换算（和 {@link #at} 用同一个 d），
+     * 保证「算出来的位置」和「比对的朝向」永远一致。
+     */
+    private boolean matches(Location loc, StructureBlock b, SuperBlocks.Dir actualDir) {
+        SuperBlocks.Dir d = effective(actualDir);
+        return TTSuperMultiBlockMachine.matchesBlock(loc.getBlock(), b.expect(), d);
     }
 
     /** 口木同款：全表检查，首错即返（保留已解析格清单）。 */
@@ -252,10 +307,9 @@ public final class SuperStructure {
     public List<MissingBlock> collectMissing(Location core, SuperBlocks.Dir dir) {
         List<MissingBlock> out = new ArrayList<>();
         if (core.getWorld() == null) return out;
-        SuperBlocks.Dir eff = effective(dir);
         for (StructureBlock b : blocks) {
-            Location loc = at(core, b, eff);
-            if (!matches(loc, b, eff)) out.add(new MissingBlock(loc, b.material(), b.sfId()));
+            Location loc = at(core, b, dir);
+            if (!matches(loc, b, dir)) out.add(new MissingBlock(loc, b.material(), b.sfId()));
         }
         return out;
     }
@@ -276,11 +330,10 @@ public final class SuperStructure {
     public List<Cell> scanCells(Location core, SuperBlocks.Dir dir) {
         List<Cell> out = new ArrayList<>();
         if (core.getWorld() == null) return out;
-        SuperBlocks.Dir eff = effective(dir);
         for (StructureBlock b : blocks) {
-            Location loc = at(core, b, eff);
+            Location loc = at(core, b, dir);
             out.add(new Cell(loc, b.material(), b.sfId(), b.blockData(),
-                    matches(loc, b, eff), isCore(b)));
+                    matches(loc, b, dir), isCore(b)));
         }
         return out;
     }
@@ -288,9 +341,8 @@ public final class SuperStructure {
     /** 结构是否完整成形（含朝向旋转）。 */
     public boolean isFormed(Location core, SuperBlocks.Dir dir) {
         if (blocks.isEmpty() || core.getWorld() == null) return false;
-        SuperBlocks.Dir eff = effective(dir);
         for (StructureBlock b : blocks) {
-            if (!matches(at(core, b, eff), b, eff)) return false;
+            if (!matches(at(core, b, dir), b, dir)) return false;
         }
         return true;
     }

@@ -390,7 +390,9 @@ public final class StressSystem {
         if (coreItem == null || core == null) return null;
         var slot = coreItem.getSlots().get(slotName);
         if (slot == null) return null;
-        return slot.resolve(core.getLocation(), SuperMbRegistry.effectiveDir(core.getLocation()));
+        // 和结构坐标同一套换算：offset 是基准朝向下写的
+        var actual = SuperMbRegistry.effectiveDir(core.getLocation());
+        return slot.resolve(core.getLocation(), coreItem.getStructureModel().effective(actual));
     }
 
     /**

@@ -244,7 +244,7 @@ TR_KZZSJ:
     a3:
       material_type: slimefun
       material: TR_KZZSJ
-      block_data: "minecraft:chiseled_bookshelf[facing=north]"
+      block_data: "minecraft:chiseled_bookshelf[facing=west]"
       core: true            # ← 判定原点：layer 2 / 行 1 / 列 0
     a4:
       material_type: mc

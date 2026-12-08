@@ -63,6 +63,14 @@ public record SuperMbSlot(String name, String satelliteId, int dx, int dy, int d
      * <p>旋转口径与 {@code SuperStructure} 完全一致：yml 里写的是基准朝向 NORTH 下的偏移，
      * 实际朝向由核心方块持久化的 {@code TTHorizonDirection} 决定。</p>
      */
+    /**
+     * 槽位的世界坐标。
+     *
+     * <p><b>注意 {@code dir} 必须已经是「换算过的旋转步数」</b> ——
+     * 也就是 {@code structureModel.effective(机器实际朝向)} 的结果。
+     * offset 是基准朝向下写的，和结构坐标一样要减掉 baseDir。
+     * 直接传 {@code dirOf(核心)} 会少转一个 baseDir 的量，卫星就会落到错的位置。</p>
+     */
     public Location resolve(Location core, SuperBlocks.Dir dir) {
         SuperBlocks.Dir d = dir == null ? SuperBlocks.Dir.NORTH : dir;
         int wx = d.rx(dx, dy, dz);
