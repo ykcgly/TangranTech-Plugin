@@ -3,6 +3,7 @@ package com.tangran.tangrantech.native_scripts.portal;
 import com.tangran.tangrantech.TT;
 import com.tangran.tangrantech.items.ScriptMachineItem;
 import com.tangran.tangrantech.machines.geo.GeoChunkTable;
+import com.tangran.tangrantech.machines.geo.GeoDeposits;
 import com.tangran.tangrantech.machines.geo.GeoResource;
 import com.tangran.tangrantech.machines.geo.ProbeIndex;
 import com.tangran.tangrantech.native_scripts.NativeLifecycleScript;
@@ -289,7 +290,10 @@ public final class KaiZaoZheScript implements NativeLifecycleScript {
                 lore.add(legacy("§7区块：§f[" + (l.getBlockX() >> 4) + ", " + (l.getBlockZ() >> 4) + "]"));
                 boolean powered = TerrainProbeScript.isPowered(probe);
                 lore.add(legacy("§7状态：" + (powered ? "§a已通电" : "§c未通电")));
-                lore.add(legacy("§7矿脉：§f" + (table.isEmpty() ? "无" : table.deposits().size() + " 种")));
+                lore.add(legacy(
+                        GeoDeposits.probed(l)
+                                ? "§7矿脉：§f" + (table.isEmpty() ? "无" : table.deposits().size() + " 种")
+                                : "§7矿脉：§e未探测（右键探测器打开一次）"));
                 lore.add("");
                 lore.add(powered
                         ? legacy("§e▶ 点击选定这个区块")
@@ -409,8 +413,12 @@ public final class KaiZaoZheScript implements NativeLifecycleScript {
         inv.setItem(CLOSE_SLOT, CLOSE);
 
         if (table.isEmpty()) {
-            inv.setItem(22, named(Material.BARRIER, "§c这个区块没有矿脉", List.of(
-                    legacy("§7换个探测器再试"))));
+            boolean probed = GeoDeposits.probed(probeLoc);
+            inv.setItem(22, named(Material.BARRIER,
+                    probed ? "§c这个区块没有矿脉" : "§c这个区块还没探测过",
+                    probed
+                            ? List.of(legacy("§7换个探测器再试"))
+                            : List.of(legacy("§7右键地形探测器打开一次，完成探测后再来开采"))));
             return inv;
         }
 

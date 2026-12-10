@@ -11,6 +11,7 @@ import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.World;
@@ -80,6 +81,23 @@ public final class ProbeIndex {
                 // 记在区块上而不是开凿者方块上 —— 同一区块被多台开凿者采、
                 // 探测器被拆了重建，剩余量都必须一致。
                 st.execute("CREATE TABLE IF NOT EXISTS mined ("
+                        + "world TEXT NOT NULL,"
+                        + "chunk_x INTEGER NOT NULL,"
+                        + "chunk_z INTEGER NOT NULL,"
+                        + "resource TEXT NOT NULL,"
+                        + "amount INTEGER NOT NULL,"
+                        + "PRIMARY KEY (world, chunk_x, chunk_z, resource))");
+                // 区块原始储量：地形探测器首次打开时随机生成并落库，
+                // 之后探测 / 开采全部读这份（旧实现是按种子确定性现算，不入库）。
+                // deposit_chunks 是「这个区块已经生成过」的标记——矿脉可能天然为空，
+                // 光看 deposits 有没有行区分不了「没探测」和「探测了但没有」。
+                st.execute("CREATE TABLE IF NOT EXISTS deposit_chunks ("
+                        + "world TEXT NOT NULL,"
+                        + "chunk_x INTEGER NOT NULL,"
+                        + "chunk_z INTEGER NOT NULL,"
+                        + "generated_at INTEGER NOT NULL,"
+                        + "PRIMARY KEY (world, chunk_x, chunk_z))");
+                st.execute("CREATE TABLE IF NOT EXISTS deposits ("
                         + "world TEXT NOT NULL,"
                         + "chunk_x INTEGER NOT NULL,"
                         + "chunk_z INTEGER NOT NULL,"
@@ -291,6 +309,96 @@ public final class ProbeIndex {
             }
         } catch (SQLException e) {
             return false;
+        }
+    }
+
+    // ==================================================================
+    // 区块原始储量（首次探测时生成并落库）
+    // ==================================================================
+
+    /** 该区块是否已经生成过储量（矿脉为空的区块同样会有标记）。 */
+    public static synchronized boolean hasChunkDeposits(String world, int chunkX, int chunkZ) {
+        if (conn == null || world == null) return false;
+        try (PreparedStatement ps = conn.prepareStatement(
+                "SELECT 1 FROM deposit_chunks WHERE world=? AND chunk_x=? AND chunk_z=? LIMIT 1")) {
+            ps.setString(1, world);
+            ps.setInt(2, chunkX);
+            ps.setInt(3, chunkZ);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next();
+            }
+        } catch (SQLException e) {
+            return false;
+        }
+    }
+
+    /** 读取某区块的原始储量（资源 id → 数量，储量降序）。区块没生成过返回空表。 */
+    public static synchronized java.util.LinkedHashMap<String, Integer> loadDeposits(
+            String world, int chunkX, int chunkZ) {
+        java.util.LinkedHashMap<String, Integer> out = new java.util.LinkedHashMap<>();
+        if (conn == null || world == null) return out;
+        try (PreparedStatement ps = conn.prepareStatement(
+                "SELECT resource, amount FROM deposits "
+                + "WHERE world=? AND chunk_x=? AND chunk_z=? ORDER BY amount DESC")) {
+            ps.setString(1, world);
+            ps.setInt(2, chunkX);
+            ps.setInt(3, chunkZ);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) out.put(rs.getString(1), rs.getInt(2));
+            }
+        } catch (SQLException e) {
+            TT.log("probe_index 储量读取失败: " + e.getMessage());
+        }
+        return out;
+    }
+
+    /**
+     * 写入某区块的原始储量 + 「已生成」标记。
+     *
+     * <p>行用 {@code INSERT OR REPLACE}：万一两条路径同时生成（理论不会——生成只在
+     * 主线程右键事件里做），后写覆盖先写，不会出现一半一半。</p>
+     */
+    public static synchronized void storeDeposits(String world, int chunkX, int chunkZ,
+                                                  Map<String, Integer> amounts) {
+        if (conn == null || world == null || amounts == null) return;
+        try {
+            conn.setAutoCommit(false);
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "INSERT OR REPLACE INTO deposits(world,chunk_x,chunk_z,resource,amount) "
+                    + "VALUES(?,?,?,?,?)")) {
+                for (Map.Entry<String, Integer> en : amounts.entrySet()) {
+                    ps.setString(1, world);
+                    ps.setInt(2, chunkX);
+                    ps.setInt(3, chunkZ);
+                    ps.setString(4, en.getKey().toUpperCase(Locale.ROOT));
+                    ps.setInt(5, en.getValue());
+                    ps.addBatch();
+                }
+                ps.executeBatch();
+            }
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "INSERT OR REPLACE INTO deposit_chunks(world,chunk_x,chunk_z,generated_at) "
+                    + "VALUES(?,?,?,?)")) {
+                ps.setString(1, world);
+                ps.setInt(2, chunkX);
+                ps.setInt(3, chunkZ);
+                ps.setLong(4, System.currentTimeMillis());
+                ps.executeUpdate();
+            }
+            conn.commit();
+        } catch (SQLException e) {
+            try {
+                conn.rollback();
+            } catch (SQLException ignored) {
+                // 回滚失败只能靠下次重生成覆盖
+            }
+            TT.log("probe_index 储量写入失败 " + world + " [" + chunkX + ", " + chunkZ + "]: " + e.getMessage());
+        } finally {
+            try {
+                conn.setAutoCommit(true);
+            } catch (SQLException ignored) {
+                // 连接已坏，下次 init 重建
+            }
         }
     }
 }

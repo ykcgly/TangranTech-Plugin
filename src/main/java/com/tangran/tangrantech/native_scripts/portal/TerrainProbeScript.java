@@ -3,6 +3,7 @@ package com.tangran.tangrantech.native_scripts.portal;
 import com.tangran.tangrantech.TT;
 import com.tangran.tangrantech.items.ScriptMachineItem;
 import com.tangran.tangrantech.machines.geo.GeoChunkTable;
+import com.tangran.tangrantech.machines.geo.GeoDeposits;
 import com.tangran.tangrantech.machines.geo.GeoResource;
 import com.tangran.tangrantech.machines.geo.GeoResourcesLoader;
 import com.tangran.tangrantech.machines.geo.ProbeIndex;
@@ -38,8 +39,8 @@ import org.bukkit.inventory.meta.ItemMeta;
  *   <li>放置成方块、接电（容量 5000 J，每秒耗 500 J）；</li>
  *   <li><b>通电后右键打开探测界面</b>（仿 Slimefun 本体 GEO 采矿机的资源列表）：
  *       每种矿占一格，lore 显示该区块的储量；</li>
- *   <li>储量由 {@link GeoChunkTable} 按「世界种子 + 区块坐标」确定性生成 ——
- *       谁探测、探测几次都一样。</li>
+ *   <li><b>首次打开 = 给所在区块建账</b>：随机生成储量写入 {@code probe_index.db}，
+ *       之后探测 / 开采全部读这份库——生成一次，永久一致。</li>
  * </ol>
  *
  * <h2>归属只影响「谁能在开凿者里选它」</h2>
@@ -184,7 +185,8 @@ public final class TerrainProbeScript implements NativeLifecycleScript {
         // 补录索引：老方块可能没经过 BlockPlaceEvent（比如这次更新前放的）
         ProbeIndex.record(player.getUniqueId().toString(), block.getLocation());
 
-        GeoChunkTable.Table table = GeoChunkTable.forLocation(block.getLocation());
+        // 首次打开 = 给所在区块建账：随机生成储量并落库，之后探测 / 开采只读这份
+        GeoChunkTable.Table table = GeoDeposits.ensure(block.getLocation());
         Inventory inv = buildMenu(player, block, table, charge);
 
         // 延后 1 tick 打开：让 Slimefun 先把该方块的空 BlockMenu 处理完，
@@ -254,7 +256,7 @@ public final class TerrainProbeScript implements NativeLifecycleScript {
                 legacy("§7区块坐标：§f[" + cx + ", " + cz + "]"),
                 legacy("§7矿脉种类：§f" + table.deposits().size()),
                 legacy("§7剩余总计：§f" + remainTotal + " §8/ §7原始 §f" + table.total()),
-                legacy("§8探测结果由区块种子确定性生成"))));
+                legacy("§8探测结果已录入数据库，生成一次永久有效"))));
         inv.setItem(53, named(Material.REDSTONE, "§7电量", List.of(
                 legacy("§7当前：§e" + charge + " §7/ §e" + CAPACITY + " J"),
                 legacy("§7消耗：§e" + ENERGY_PER_SECOND + " J/s"))));
@@ -381,9 +383,9 @@ public final class TerrainProbeScript implements NativeLifecycleScript {
         return chargeOf(block) > 0;
     }
 
-    /** 探测器所在区块的储量表。 */
+    /** 探测器所在区块的储量表（只读已入库账本；没探测过为空）。 */
     public static GeoChunkTable.Table tableOf(Block block) {
-        return GeoChunkTable.forLocation(block.getLocation());
+        return GeoDeposits.read(block.getLocation());
     }
 
     /** 资源 id → 定义。 */

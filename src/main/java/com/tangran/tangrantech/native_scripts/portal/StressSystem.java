@@ -2,6 +2,7 @@ package com.tangran.tangrantech.native_scripts.portal;
 
 import com.tangran.tangrantech.TT;
 import com.tangran.tangrantech.machines.geo.GeoChunkTable;
+import com.tangran.tangrantech.machines.geo.GeoDeposits;
 import com.tangran.tangrantech.machines.geo.GeoResource;
 import com.tangran.tangrantech.machines.geo.ProbeIndex;
 import com.tangran.tangrantech.machines.supermb.SuperMbCore;
@@ -229,8 +230,8 @@ public final class StressSystem {
             return "§c地形探测器已失效，选定已清除。";
         }
 
-        // 该区块的总储量（确定性生成）
-        GeoChunkTable.Table table = GeoChunkTable.forLocation(probeLoc);
+        // 该区块的总储量（读探测器首次打开时建好的账；没探测过的区块测不到任何资源）
+        GeoChunkTable.Table table = GeoDeposits.read(probeLoc);
         int total = table.amountOf(resourceId);
         if (total <= 0) {
             return "§c该区块测不到这个资源了。";

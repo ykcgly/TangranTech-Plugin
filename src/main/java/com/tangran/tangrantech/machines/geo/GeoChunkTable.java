@@ -71,7 +71,28 @@ public final class GeoChunkTable {
         return base ^ ((long) chunkX * 341873128712L) ^ ((long) chunkZ * 132897987541L);
     }
 
-    /** 生成某个区块的储量表。 */
+    /**
+     * 区块的环境上下文：{@code [维度档, 群系档]}。
+     *
+     * <p>群系取<b>区块中心方块</b>的生物群系（区块内可能跨群系，但一个区块只记一份表，
+     * 取中心是最不容易偏的近似）。数据库化生成与确定性算法共用这一个口径。</p>
+     */
+    public static String[] contextOf(World world, int chunkX, int chunkZ) {
+        String worldType = GeoResource.worldTypeOf(world);
+        int centerX = (chunkX << 4) + 8;
+        int centerZ = (chunkZ << 4) + 8;
+        Biome biome = null;
+        try {
+            int sampleY = Math.max(world.getMinHeight() + 1,
+                    Math.min(world.getMaxHeight() - 2, 64));
+            biome = world.getBiome(centerX, sampleY, centerZ);
+        } catch (Throwable ignored) {
+            // 拿不到就按 others 处理
+        }
+        return new String[]{worldType, GeoResource.biomeKindOf(biome)};
+    }
+
+    /** 生成某个区块的储量表（确定性算法，现作 {@link GeoDeposits} 库不可用时的降级路径）。 */
     public static Table forChunk(World world, int chunkX, int chunkZ) {
         List<GeoResource> pool = GeoResourcesLoader.minerable();
         if (world == null || pool.isEmpty()) {
@@ -79,21 +100,9 @@ public final class GeoChunkTable {
                     "normal", "others", List.of());
         }
 
-        String worldType = GeoResource.worldTypeOf(world);
-
-        // 取区块中心方块的生物群系（y = 海平面附近，避免洞穴/深板岩的噪声）
-        int centerX = (chunkX << 4) + 8;
-        int centerZ = (chunkZ << 4) + 8;
-        int sampleY = 64;
-        Biome biome = null;
-        try {
-            sampleY = Math.max(world.getMinHeight() + 1,
-                    Math.min(world.getMaxHeight() - 2, 64));
-            biome = world.getBiome(centerX, sampleY, centerZ);
-        } catch (Throwable ignored) {
-            // 拿不到就按 others 处理
-        }
-        String biomeKind = GeoResource.biomeKindOf(biome);
+        String[] ctx = contextOf(world, chunkX, chunkZ);
+        String worldType = ctx[0];
+        String biomeKind = ctx[1];
 
         Random rng = new Random(seedOf(world, chunkX, chunkZ));
         List<Deposit> deposits = new ArrayList<>();
