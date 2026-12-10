@@ -6,6 +6,7 @@ import com.tangran.tangrantech.native_scripts.NativeLifecycleScript;
 import com.tangran.tangrantech.native_scripts.NativePluginHelper;
 import com.tangran.tangrantech.util.AddonPaths;
 import com.tangran.tangrantech.util.Colors;
+import com.tangran.tangrantech.util.ItemNbt;
 import com.tangran.tangrantech.util.Json;
 import com.tangran.tangrantech.util.Views;
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
@@ -236,6 +237,70 @@ public final class FinalCraftingTableScript implements NativeLifecycleScript {
         }
     }
 
+    /** 材料匹配结果：区分「物品不对」和「组件不对」，报错提示才能准确。 */
+    private enum MatchResult {
+        OK, WRONG_ITEM, WRONG_DATA;
+
+        boolean isOk() { return this == OK; }
+    }
+
+    /**
+     * 判断槽里的物品是否符合一条配方材料。
+     *
+     * <p><b>宽松（默认）</b>：只比对 {@code kind + id}。老配方与两份内置配方（糖心、
+     * 自动甘霖神龛）全部走这条路，行为与改造前完全一致。</p>
+     *
+     * <p><b>严格</b>（材料带 {@code nbt} 且 {@code strict: true}）：额外比对完整组件字节。
+     * 挡两个方向——用附魔钻石冒充白板钻石（材料贬值），以及用白板剑冒充「锋利 V 的剑」
+     * （白嫖指定产物）。</p>
+     *
+     * <p>nbt 反序列化失败时<b>退化宽松</b>而不是判不匹配：跨服务端版本物品组件变了的话，
+     * 卡住玩家比放过一次更糟。</p>
+     */
+    private static MatchResult matchIngredient(ItemStack stack, Object rawIng) {
+        try {
+            ItemInfo info = ItemInfo.from(rawIng);
+            if (info == null) return MatchResult.WRONG_ITEM;
+            if (!sameItem(stack, info)) return MatchResult.WRONG_ITEM;
+
+            if (!(rawIng instanceof Map<?, ?> m)) return MatchResult.OK;
+            Object nbt = m.get("nbt");
+            if (nbt == null) return MatchResult.OK;
+
+            Object strictRaw = m.get("strict");
+            boolean strict = Boolean.TRUE.equals(strictRaw)
+                    || "true".equalsIgnoreCase(String.valueOf(strictRaw));
+            if (!strict) return MatchResult.OK;
+
+            ItemStack want = ItemNbt.fromBase64(String.valueOf(nbt));
+            if (want == null) return MatchResult.OK;
+            return ItemNbt.sameBytes(stack, want) ? MatchResult.OK : MatchResult.WRONG_DATA;
+        } catch (Throwable ignored) {
+            return MatchResult.WRONG_ITEM;
+        }
+    }
+
+    /**
+     * 造成品：配方里带 {@code nbt} 就用完整字节还原（附魔 / lore / PDC / 自定义名全保住），
+     * 否则按 id 现造白板（老配方兼容路径）。
+     */
+    private static ItemStack buildResultStack(Map<String, Object> result, int amount) {
+        try {
+            if (result == null) return null;
+            Object nbt = result.get("nbt");
+            if (nbt != null) {
+                ItemStack it = ItemNbt.fromBase64(String.valueOf(nbt));
+                if (it != null) {
+                    it.setAmount(Math.max(1, Math.min(it.getMaxStackSize(), amount)));
+                    return it;
+                }
+            }
+            return buildStack(ItemInfo.from(result), amount);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
     /** 按身份造物品。 */
     private static ItemStack buildStack(ItemInfo info, int amount) {
         try {
@@ -300,6 +365,18 @@ public final class FinalCraftingTableScript implements NativeLifecycleScript {
     // 配方
     // ------------------------------------------------------------------
 
+    /**
+     * 配方缓存存活时间。
+     *
+     * <p>改造后配方可以带 {@code nbt}（一个 42 格满配方的 Base64 可能上百 KB），
+     * 而 {@link #loadRecipes} 原本被 {@code openMain} / 每次翻页 / 每次 {@code findRecipeById}
+     * 各调一次，每次都全量扫盘 + 读 jar。加 5 秒 TTL 把连续操作合并掉，服主改完配方
+     * 最多 5 秒后生效（编译器保存时会主动失效缓存，实际是立刻生效）。</p>
+     */
+    private static final long RECIPE_CACHE_MS = 5000L;
+    private static volatile List<RecipeEntry> RECIPE_CACHE;
+    private static volatile long RECIPE_CACHE_AT;
+
     /** 一条配方：id（成品 id 大写）+ 原始 json。 */
     private record RecipeEntry(String id, Map<String, Object> recipe) {
 
@@ -317,6 +394,30 @@ public final class FinalCraftingTableScript implements NativeLifecycleScript {
      * 扫出全部配方（同 id 去重，磁盘目录优先，其次 jar 内随插件发布的初始配方）。
      */
     private static List<RecipeEntry> loadRecipes() {
+        List<RecipeEntry> hit = RECIPE_CACHE;
+        if (hit != null && System.currentTimeMillis() - RECIPE_CACHE_AT < RECIPE_CACHE_MS) {
+            return hit;
+        }
+        synchronized (FinalCraftingTableScript.class) {
+            if (RECIPE_CACHE != null
+                    && System.currentTimeMillis() - RECIPE_CACHE_AT < RECIPE_CACHE_MS) {
+                return RECIPE_CACHE;
+            }
+            List<RecipeEntry> fresh = loadRecipesRaw();
+            RECIPE_CACHE = fresh;
+            RECIPE_CACHE_AT = System.currentTimeMillis();
+            return fresh;
+        }
+    }
+
+    /** 编译器保存配方后调用，让下一次读取立刻看到新配方（不必等 TTL 过期）。 */
+    public static void invalidateRecipeCache() {
+        RECIPE_CACHE = null;
+        RECIPE_CACHE_AT = 0L;
+    }
+
+    /** 真正扫盘/扫 jar 的实现（无缓存）。 */
+    private static List<RecipeEntry> loadRecipesRaw() {
         List<RecipeEntry> out = new ArrayList<>();
         Map<String, Boolean> seen = new LinkedHashMap<>();
 
@@ -421,10 +522,19 @@ public final class FinalCraftingTableScript implements NativeLifecycleScript {
                 ItemInfo info = ItemInfo.from(e.getValue());
                 if (info == null) continue;
                 int amount = 1;
-                if (e.getValue() instanceof Map<?, ?> m && m.get("amount") != null) {
-                    amount = toInt(m.get("amount"), 1);
+                Object nbt = null;
+                if (e.getValue() instanceof Map<?, ?> m) {
+                    if (m.get("amount") != null) amount = toInt(m.get("amount"), 1);
+                    nbt = m.get("nbt");
                 }
-                ItemStack st = buildStack(info, amount);
+                // 优先用完整字节还原（附魔 / lore / PDC / 耐久全保住）；
+                // 老存档没有 nbt 字段时才退化到「按 id 现造白板」。
+                ItemStack st = (nbt == null) ? null : ItemNbt.fromBase64(String.valueOf(nbt));
+                if (st != null) {
+                    st.setAmount(Math.max(1, Math.min(st.getMaxStackSize(), amount)));
+                } else {
+                    st = buildStack(info, amount);
+                }
                 if (st != null) inv.setItem(slot, st);
             }
         } catch (Throwable ignored) {
@@ -450,6 +560,10 @@ public final class FinalCraftingTableScript implements NativeLifecycleScript {
         if (info == null) return;
         Map<String, Object> m = info.toJson();
         m.put("amount", st.getAmount());
+        // 完整组件：不存这份字节，玩家放在材料区的东西关界面就会被洗成白板
+        // （附魔 / lore / PDC / 耐久全丢）。存不下就算了，读取侧会退化到白板路径。
+        String nbt = ItemNbt.base64Of(st);
+        if (nbt != null) m.put("nbt", nbt);
         out.put(String.valueOf(slot), m);
     }
 
@@ -570,7 +684,12 @@ public final class FinalCraftingTableScript implements NativeLifecycleScript {
 
         ItemStack sel = null;
         if (sess != null && sess.selectedInfo != null) {
-            sel = buildStack(sess.selectedInfo, 1);
+            // 已选中且有配方在手：用配方的 result 造，才能显示带附魔/自定义名的真成品
+            Map<String, Object> er = (sess.recipe == null)
+                    ? null : Json.obj(sess.recipe, "result");
+            sel = (er == null || er.isEmpty()) ? buildStack(sess.selectedInfo, 1)
+                    : buildResultStack(er, 1);
+            if (sel == null) sel = buildStack(sess.selectedInfo, 1);
         }
         if (sel != null) {
             addLore(sel, List.of("§7当前选择：" + displayName(sel),
@@ -729,13 +848,14 @@ public final class FinalCraftingTableScript implements NativeLifecycleScript {
                 ItemStack cur = inv.getItem(slot);
                 int have = 0;
                 if (cur != null && !cur.getType().isAir()) {
-                    if (!sameItem(cur, ing)) continue;   // 槽里有别的物品：不覆盖
+                    // 槽里有别的东西（含「物品对但组件不对」）：不覆盖，交给玩家自己处理
+                    if (!matchIngredient(cur, raw).isOk()) continue;
                     have = cur.getAmount();
                 }
                 int lack = need - have;
                 if (lack <= 0) continue;
 
-                int got = takeFromInventory(pInv, ing, lack);
+                int got = takeFromInventory(pInv, raw, lack);
                 if (got <= 0) continue;
                 ItemStack st = buildStack(ing, have + got);
                 if (st != null) {
@@ -755,15 +875,15 @@ public final class FinalCraftingTableScript implements NativeLifecycleScript {
     }
 
     /** 从玩家背包里拿 need 个匹配物品，返回实际拿到数量。 */
-    private static int takeFromInventory(PlayerInventory pInv, ItemInfo info, int need) {
+    private static int takeFromInventory(PlayerInventory pInv, Object rawIng, int need) {
         int got = 0;
         try {
-            if (pInv == null || info == null || need <= 0) return 0;
+            if (pInv == null || rawIng == null || need <= 0) return 0;
             int size = pInv.getSize();
             for (int i = 0; i < size && got < need; i++) {
                 ItemStack st = pInv.getItem(i);
                 if (st == null || st.getType().isAir()) continue;
-                if (!sameItem(st, info)) continue;
+                if (!matchIngredient(st, rawIng).isOk()) continue;
 
                 int take = Math.min(st.getAmount(), need - got);
                 got += take;
@@ -880,8 +1000,14 @@ public final class FinalCraftingTableScript implements NativeLifecycleScript {
                     problem = slotName(slot) + " 缺少材料";
                     break;
                 }
-                if (!sameItem(st, ing)) {
+                MatchResult mr = matchIngredient(st, raw);
+                if (mr == MatchResult.WRONG_ITEM) {
                     problem = slotName(slot) + " 放的材料不对";
+                    break;
+                }
+                if (mr == MatchResult.WRONG_DATA) {
+                    problem = slotName(slot)
+                            + " 的物品数据不对（配方要求特定的附魔 / 属性 / 自定义数据）";
                     break;
                 }
                 if (st.getAmount() < need) {
@@ -906,19 +1032,14 @@ public final class FinalCraftingTableScript implements NativeLifecycleScript {
                 return;
             }
 
-            // ③ 成品与输出位
-            ItemInfo resultInfo = ItemInfo.from(rec.get("result"));
-            if (resultInfo == null) {
-                player.sendMessage("§c成品取不出来（配方里的物品 id 可能已经变了）。");
-                return;
-            }
-            int resultAmount = Math.max(1, toInt(Json.obj(rec, "result").get("amount"), 1));
-            ItemStack out = buildStack(resultInfo, resultAmount);
+            // ③ 成品与输出位：先查总容量再动手，放不下就不扣料
+            Map<String, Object> recResult = Json.obj(rec, "result");
+            int resultAmount = Math.max(1, toInt(recResult.get("amount"), 1));
+            ItemStack out = buildResultStack(recResult, resultAmount);
             if (out == null) {
                 player.sendMessage("§c成品取不出来（配方里的物品 id 可能已经变了）。");
                 return;
             }
-            // ③ 成品与输出位：先查总容量再动手，放不下就不扣料
             if (outputSpace(inv, out) < out.getAmount()) {
                 player.sendMessage("§c第九列已经满了，先把成品取走再合成。");
                 return;
@@ -985,9 +1106,8 @@ public final class FinalCraftingTableScript implements NativeLifecycleScript {
                     continue;
                 }
                 RecipeEntry entry = recs.get(idx);
-                ItemInfo ri = ItemInfo.from(entry.result());
-                ItemStack st = (ri == null) ? null
-                        : buildStack(ri, Math.max(1, toInt(entry.result().get("amount"), 1)));
+                Map<String, Object> er = entry.result();
+                ItemStack st = buildResultStack(er, Math.max(1, toInt(er.get("amount"), 1)));
                 if (st == null) {
                     inv.setItem(i, button("BARRIER", "§c配方成品取不出来", List.of("§8" + entry.id())));
                     continue;
@@ -1025,11 +1145,9 @@ public final class FinalCraftingTableScript implements NativeLifecycleScript {
                 ItemStack st = buildStack(ing, Math.max(1, toInt(((Map<?, ?>) raw).get("amount"), 1)));
                 if (st != null) inv.setItem(slot, st);
             }
-            ItemInfo ri = ItemInfo.from(entry.result());
-            if (ri != null) {
-                ItemStack out = buildStack(ri, Math.max(1, toInt(entry.result().get("amount"), 1)));
-                if (out != null) inv.setItem(SLOT_RESULT, out);
-            }
+            Map<String, Object> er = entry.result();
+            ItemStack out = buildResultStack(er, Math.max(1, toInt(er.get("amount"), 1)));
+            if (out != null) inv.setItem(SLOT_RESULT, out);
             inv.setItem(SLOT_SUB_FIRST, button("ARROW", "§e返回上一级菜单", null));
             for (int r = 2; r <= 6; r++) {
                 inv.setItem(COL8[r - 1], yellowPane());
@@ -1250,5 +1368,6 @@ public final class FinalCraftingTableScript implements NativeLifecycleScript {
     /** 供调试/卸载使用。 */
     public static void shutdown() {
         SESSIONS.clear();
+        invalidateRecipeCache();
     }
 }
