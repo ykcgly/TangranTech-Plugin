@@ -16,6 +16,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.EnumSet;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -1365,35 +1366,45 @@ public final class YanhuoSelectionScript implements NativeLifecycleScript {
             }
         }
 
-        // ---- 厚土地心火：物理只 1 点、免疫魔法 ----
+        // ---- 厚土地心火：物理只 1 点、免疫魔法（纯事件，零轮询） ----
 
-        @EventHandler(priority = EventPriority.HIGHEST)
+        /** 视为「生物物理攻击」的伤害来源：最多造成 1 点。 */
+        private static final Set<EntityDamageEvent.DamageCause> PHYSICAL_CAUSES = EnumSet.of(
+                EntityDamageEvent.DamageCause.ENTITY_ATTACK,
+                EntityDamageEvent.DamageCause.ENTITY_SWEEP_ATTACK);
+
+        /** 视为「魔法伤害」的伤害来源：直接免疫（监守者音爆归为魔法）。 */
+        private static final Set<EntityDamageEvent.DamageCause> MAGIC_CAUSES = EnumSet.of(
+                EntityDamageEvent.DamageCause.MAGIC,
+                EntityDamageEvent.DamageCause.POISON,
+                EntityDamageEvent.DamageCause.WITHER,
+                EntityDamageEvent.DamageCause.DRAGON_BREATH,
+                EntityDamageEvent.DamageCause.SONIC_BOOM);
+
+        @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
         public void onDamageHighest(EntityDamageEvent event) {
             try {
                 if (!(event.getEntity() instanceof Player player)) return;
                 if (!EARTH_ID.equals(selectedYanhuo(player.getName()))) return;
 
                 EntityDamageEvent.DamageCause cause = event.getCause();
-                boolean physical = cause == EntityDamageEvent.DamageCause.ENTITY_ATTACK
-                        || cause == EntityDamageEvent.DamageCause.ENTITY_SWEEP_ATTACK;
 
-                if (cause == EntityDamageEvent.DamageCause.PROJECTILE
-                        && event instanceof EntityDamageByEntityEvent byEntity
-                        && byEntity.getDamager() instanceof Projectile proj
-                        && proj.getShooter() instanceof LivingEntity) {
-                    physical = true;
-                }
-
-                boolean magic = cause == EntityDamageEvent.DamageCause.MAGIC
-                        || cause == EntityDamageEvent.DamageCause.POISON
-                        || cause == EntityDamageEvent.DamageCause.WITHER
-                        || cause == EntityDamageEvent.DamageCause.DRAGON_BREATH;
-
-                if (physical) {
-                    event.setDamage(1.0);
-                } else if (magic) {
+                // 魔法：直接免疫
+                if (MAGIC_CAUSES.contains(cause)) {
                     event.setCancelled(true);
                     event.setDamage(0);
+                    return;
+                }
+
+                // 物理：最多 1 点。生物射出的弹射物才算物理（发射器箭不算）；
+                // 只压「本来就更重」的——0.5 的轻碰不应抬到 1，「最多 1 点」而非「恰好 1 点」
+                boolean physical = PHYSICAL_CAUSES.contains(cause)
+                        || (cause == EntityDamageEvent.DamageCause.PROJECTILE
+                            && event instanceof EntityDamageByEntityEvent byEntity
+                            && byEntity.getDamager() instanceof Projectile proj
+                            && proj.getShooter() instanceof LivingEntity);
+                if (physical && event.getDamage() > 1.0) {
+                    event.setDamage(1.0);
                 }
             } catch (Throwable ignored) {
                 // 忽略
