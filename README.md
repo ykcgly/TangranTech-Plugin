@@ -15,9 +15,12 @@
 RSC（RykenSlimefunCustomizer）附属项目 **糖然科技 TangranTech**[tangran666](https://github.com/tangran666) 的原生化版本：
 把原来依赖 RSC 运行时 + Graal.js 脚本的附属，改写为**独立可运行的 Slimefun 附属插件 jar**。
 
-- 目标环境：Paper 1.21.x（编译期对齐 1.21.11 API），Slimefun4 4.9.x（`Slimefun4-*-Beta.jar`）
-- 包名根：`com.tangran.tangrantech`
-- 主类：`com.tangran.tangrantech.TangranTechPlugin`
+### 玩法说明
+
+- **大型多方块结构**：
+- **修仙玩法**：
+- **boss战**：
+- **异火机制**：
 
 ---
 
