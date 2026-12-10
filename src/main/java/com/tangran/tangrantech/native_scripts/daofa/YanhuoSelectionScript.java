@@ -44,6 +44,7 @@ import org.bukkit.event.inventory.InventoryCloseEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerRespawnEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
@@ -220,28 +221,24 @@ public final class YanhuoSelectionScript implements NativeLifecycleScript {
     private static final Map<UUID, Long> WD_EVENT_AT = new ConcurrentHashMap<>();
     private static final Map<UUID, Double> WD_ALLOWED = new ConcurrentHashMap<>();
     private static final Map<UUID, Double> WD_LAST_HP = new ConcurrentHashMap<>();
-    private static final Map<UUID, String> WD_SELECTED = new ConcurrentHashMap<>();
-    private static final Map<UUID, Long> WD_SELECTED_AT = new ConcurrentHashMap<>();
 
     /**
-     * 「已确认没有选中异火」的哨兵值。
+     * 厚土追踪集：当前选中厚土地心火的玩家（按存档口径）。
      *
-     * <p>{@link ConcurrentHashMap} 不允许 null —— 早期用 {@code remove()} 表示「没有」，
-     * 会让下一刻的 {@code sel == null} 再次成立，负结果永远缓存不住：没选异火的玩家
-     * 每刻都完整走一遍 SQLite + 两次 {@code File.exists}（spark 实测单人 8.2ms/刻、
-     * 占主线程 16.4%）。负结果也进缓存后，这一整类调用归零。
-     * {@code EARTH_ID.equals(NONE_SELECTED)} 恒为 false，非厚土玩家照旧跳过护血。</p>
-     */
-    private static final String NONE_SELECTED = "\u0000NONE";
-
-    /**
-     * watchdog 选中状态的兜底 TTL。
+     * <p>看门狗只遍历这个集合、<b>不再每刻全玩家扫描</b>。维护点全部事件化：</p>
+     * <ul>
+     *   <li>选择状态变化的唯一入口 {@link #setSelected} → {@link #invalidateSelected}
+     *       → {@link #syncEarthTrack}（增 / 删）；</li>
+     *   <li>玩家上线 → {@code onJoin} 补一次同步（重启 / 重载后集合是空的）；</li>
+     *   <li>下线 → {@code onQuit} 清掉（重进时 join 会按存档重新收录）。</li>
+     * </ul>
      *
-     * <p>正常情况下选中状态只在 {@link #setSelected}（玩家自选 / 挑战清空）里变化，
-     * 那里会调 {@link #invalidateSelected} 事件式失效；这个长 TTL 只是防漏的保险，
-     * 把「没选异火」玩家的重复查询从每刻一次压到 30 秒一次。</p>
+     * <p>由此产生的不变量：{@link #WD_LAST_HP} 里只会有厚土玩家，
+     * {@code onDamageMonitor} 据此用一次 {@code containsKey} 就能过滤掉非厚土的受伤事件。
+     * 二阶段挑战封印是动态判定（{@link BossChallengeState#isPhaseTwoLocked}），
+     * 不影响本集合——挑战期间玩家已被 {@code challengeClear} 清空选择而移出集合。</p>
      */
-    private static final long SELECTED_TTL_MS = 30_000L;
+    private static final Set<UUID> WD_EARTH = ConcurrentHashMap.newKeySet();
 
     private static final Map<UUID, Long> WD_MSG_AT = new ConcurrentHashMap<>();
 
@@ -405,21 +402,40 @@ public final class YanhuoSelectionScript implements NativeLifecycleScript {
     }
 
     /**
-     * 事件式失效 watchdog 的选中缓存（选中状态只在 {@link #setSelected} 里变化，
-     * 玩家自选与挑战清空都会走到这里）——这比轮询便宜得多，也让长 TTL 只当保险用。
+     * 选择状态变化后的同步点（选中状态只在 {@link #setSelected} 里变化：
+     * 玩家自选与挑战清空都会走到这里）。
+     *
+     * <p>看门狗不再做每刻全玩家扫描，改为维护厚土追踪集（{@link #WD_EARTH}）——
+     * 这里按当前存档选择把玩家同步进 / 出集合；上线时补一次同步
+     * （重启 / 重载后集合为空），比轮询便宜得多。</p>
      */
     private static void invalidateSelected(String playerName) {
         if (playerName == null) return;
         try {
             for (Player p : Bukkit.getOnlinePlayers()) {
                 if (p.getName().equalsIgnoreCase(playerName)) {
-                    WD_SELECTED.remove(p.getUniqueId());
-                    WD_SELECTED_AT.remove(p.getUniqueId());
+                    syncEarthTrack(p);
                     return;
                 }
             }
         } catch (Throwable ignored) {
-            // 失效失败只是让缓存多留一会儿，由 TTL 兜底
+            // 同步失败最多护血延迟到下次选择变化 / 重新上线
+        }
+    }
+
+    /** 按当前存档选择，把玩家同步进 / 出厚土追踪集（{@link #WD_EARTH} 的唯一写入口）。 */
+    private static void syncEarthTrack(Player p) {
+        UUID uuid = p.getUniqueId();
+        try {
+            if (EARTH_ID.equals(selectedYanhuo(p.getName()))) {
+                WD_EARTH.add(uuid);
+            } else {
+                WD_EARTH.remove(uuid);
+                WD_LAST_HP.remove(uuid);   // 基准与额度一起清，回滚额度不跨状态残留
+                WD_ALLOWED.remove(uuid);
+            }
+        } catch (Throwable ignored) {
+            WD_EARTH.remove(uuid);
         }
     }
 
@@ -1019,60 +1035,38 @@ public final class YanhuoSelectionScript implements NativeLifecycleScript {
     }
 
     /**
-     * 每刻比对血量，回滚「没有对应伤害事件」的掉血。
+     * 每刻比对血量，回滚「没有对应伤害事件」的掉血 —— <b>只遍历厚土追踪集</b>。
      *
-     * <p><b>结构铁律：这条每刻循环里，只有厚土（EARTH）玩家才允许做实际工作。</b>
-     * 非厚土玩家在选中状态判定后立即 {@code continue}——不查挑战锁、不碰血量基准、
-     * 不写任何 map（原实现对全员每刻做 {@code isDead + 2 次 CHM put + isPhaseTwoLocked}）。</p>
+     * <p>原实现每刻遍历 {@code Bukkit.getOnlinePlayers()}：非厚土玩家全部白走一遍
+     * （isDead + 2 次 CHM 操作 + 选中缓存维护，spark 实测无用功占主线程 0.5%+）。
+     * 现在追踪集（{@link #WD_EARTH}）由选择变化 / 上线 / 下线事件维护，
+     * 集合通常为空，本循环零工作；语义不变——厚土玩家的护血回滚行为完全一致。</p>
      *
      * <p>由此产生的不变量：{@link #WD_LAST_HP} 里只会有厚土玩家，
      * {@code onDamageMonitor} 据此用一次 {@code containsKey} 就能过滤掉非厚土的受伤事件。</p>
      */
     private static void watchdogTick() {
+        if (WD_EARTH.isEmpty()) return;
         try {
             long now = System.currentTimeMillis();
-            for (Player p : Bukkit.getOnlinePlayers()) {
+            for (UUID uuid : WD_EARTH) {
                 try {
-                    UUID uuid = p.getUniqueId();
+                    Player p = Bukkit.getPlayer(uuid);
+                    if (p == null) continue;   // 已下线：onQuit 清理 / onJoin 重新收录
 
-                    // ---------- 选中状态：全部内存级，零 IO ----------
-                    String sel = WD_SELECTED.get(uuid);
-                    if (EARTH_ID.equals(sel)) {
-                        // 只有厚土玩家才需要确认「是否处于二阶段挑战」——挑战锁定的语义只是
-                        // 「视为未选中」，对非厚土玩家毫无影响。锁定时不读也不污染缓存，
-                        // 只把时间戳顶新：解锁后下一刻立即过期重读存档（不存在恢复延迟窗口）。
-                        boolean phase2 = false;
-                        try {
-                            phase2 = BossChallengeState.isPhaseTwoLocked(p);
-                        } catch (Throwable ignored) {
-                            // 探测失败按未锁定处理（与 selectedYanhuo 内的容错一致）
-                        }
-                        if (phase2) {
-                            WD_SELECTED_AT.put(uuid, now);
-                            // 挑战期间不护不回滚，但必须继续维护血量基准 —— 否则解锁后
-                            // 基准还停在挑战前，玩家在挑战里掉的血会被当成「无事件掉血」错误回滚
-                            WD_LAST_HP.put(uuid, p.isDead() ? 0.0 : p.getHealth());
-                            WD_ALLOWED.put(uuid, 0.0);
-                            continue;   // 本刻按未选中处理：厚土免死等被动全部失效
-                        }
-                    } else if (sel == null
-                            || (now - WD_SELECTED_AT.getOrDefault(uuid, 0L)) > SELECTED_TTL_MS) {
-                        // selectedYanhuo 内含「二阶段挑战期间视为未选中」，所以挑战中不会误护
-                        String fresh = selectedYanhuo(p.getName());
-                        // 负结果也进缓存（哨兵值）：remove() 会让下一刻的 null 判断再次成立
-                        sel = (fresh == null) ? NONE_SELECTED : fresh;
-                        WD_SELECTED.put(uuid, sel);
-                        WD_SELECTED_AT.put(uuid, now);
+                    // ---------- 二阶段挑战封印：动态判定（选择封印的语义） ----------
+                    boolean phase2 = false;
+                    try {
+                        phase2 = BossChallengeState.isPhaseTwoLocked(p);
+                    } catch (Throwable ignored) {
+                        // 探测失败按未锁定处理
                     }
-
-                    // ---------- 非厚土：清掉基准，什么都不做 ----------
-                    // 原实现对所有玩家每刻做 isDead + 2 次 CHM put + 全员查挑战锁，
-                    // spark 实测这些无用功占主线程 0.5%+，而在线玩家里厚土通常一个都没有。
-                    if (!EARTH_ID.equals(sel)) {
-                        if (WD_LAST_HP.remove(uuid) != null) {
-                            WD_ALLOWED.remove(uuid);
-                        }
-                        continue;
+                    if (phase2) {
+                        // 挑战期间不护不回滚，但必须继续维护血量基准 —— 否则解锁后
+                        // 基准还停在挑战前，玩家在挑战里掉的血会被当成「无事件掉血」错误回滚
+                        WD_LAST_HP.put(uuid, p.isDead() ? 0.0 : p.getHealth());
+                        WD_ALLOWED.put(uuid, 0.0);
+                        continue;   // 本刻按未选中处理：厚土免死等被动全部失效
                     }
 
                     if (p.isDead()) {
@@ -1194,6 +1188,9 @@ public final class YanhuoSelectionScript implements NativeLifecycleScript {
     @Override
     public Iterable<Listener> listeners() {
         startWatchdog();
+        // 启动 / reload 时给在线玩家补一次厚土追踪同步（追踪集是内存态，之后
+        // 靠 onJoin / 选择变化维护——没有这一步，reload 后已选厚土的玩家会漏护）
+        for (Player p : Bukkit.getOnlinePlayers()) syncEarthTrack(p);
         return Collections.singletonList(new YanhuoListener());
     }
 
@@ -1479,7 +1476,20 @@ public final class YanhuoSelectionScript implements NativeLifecycleScript {
 
         @EventHandler(priority = EventPriority.NORMAL)
         public void onJoin(PlayerJoinEvent event) {
+            // 厚土追踪集按存档重新收录（重启 / 重载后集合为空，看门狗靠这里补齐）
+            syncEarthTrack(event.getPlayer());
             restoreCangmingIfSelected(event.getPlayer());
+        }
+
+        /** 下线清理：追踪集与看门狗的每玩家状态都是内存态，重进由 onJoin 按存档重建。 */
+        @EventHandler(priority = EventPriority.MONITOR)
+        public void onQuit(PlayerQuitEvent event) {
+            UUID uuid = event.getPlayer().getUniqueId();
+            WD_EARTH.remove(uuid);
+            WD_LAST_HP.remove(uuid);
+            WD_ALLOWED.remove(uuid);
+            WD_EVENT_AT.remove(uuid);
+            WD_MSG_AT.remove(uuid);
         }
 
         @EventHandler(priority = EventPriority.NORMAL)

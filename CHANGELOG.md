@@ -74,6 +74,20 @@
   「配方要求特定的附魔 / 属性 / 自定义数据」。
 - 编译器保存后提示「其中 N 种带自定义数据」，便于判断是否被误判成带数据材料。
 
+### 厚土看门狗：删除每刻全玩家扫描，改为事件驱动的厚土追踪集
+
+`watchdogTick()` 原本每刻遍历全部在线玩家：非厚土玩家白走一遍（选中缓存维护 +
+isDead + 2 次并发 Map 写），厚土玩家靠 30 秒 TTL 缓存兜底重读存档。现改为
+`WD_EARTH` 追踪集——选择状态变化的唯一入口 `setSelected`（玩家自选 / 挑战清空）
+与上线 / 下线事件维护集合，看门狗只遍历集合内玩家（通常为空，零工作）。
+
+- 删除 `WD_SELECTED / WD_SELECTED_AT / NONE_SELECTED 哨兵 / 30 秒 TTL` 整套缓存；
+- `setSelected → invalidateSelected` 变为追踪集同步点；启动 / reload 给在线玩家
+  补一次同步，join 按存档重新收录，quit 清理内存态（基准 / 额度 / 提示节流表）；
+- 二阶段挑战封印仍为动态判定（每刻查锁，挑战期间不护不回滚但维护血量基准）；
+- 护血回滚行为与提示完全不变，`onDamageMonitor` 的
+  「`WD_LAST_HP` 只含厚土玩家」不变量保持成立。
+
 ### 地形探测器：未通电右键只提示，不再打开机器界面
 
 Slimefun 的 `SlimefunItemInteractListener` 是裸 `@EventHandler`（NORMAL、不看
