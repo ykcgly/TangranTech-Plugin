@@ -267,7 +267,6 @@ Tr_dxtcq:
     lore:
       - '&7标记所在区块的地脉'
       - '&7通电后右键可探测矿脉储量'
-      - '&8仅探测本人放置的区块'
       - '&8⇨ &e⚡ 5000 &7 J 可存储'
       - '&8⇨ &e⚡ 500 &7 J/s 运行时消耗'
   recipe_type: ENHANCED_CRAFTING_TABLE

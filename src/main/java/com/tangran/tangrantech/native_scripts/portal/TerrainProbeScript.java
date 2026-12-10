@@ -255,8 +255,7 @@ public final class TerrainProbeScript implements NativeLifecycleScript {
         inv.setItem(45, named(Material.PAPER, "§7区块概览", List.of(
                 legacy("§7区块坐标：§f[" + cx + ", " + cz + "]"),
                 legacy("§7矿脉种类：§f" + table.deposits().size()),
-                legacy("§7剩余总计：§f" + remainTotal + " §8/ §7原始 §f" + table.total()),
-                legacy("§8探测结果已录入数据库，生成一次永久有效"))));
+                legacy("§7剩余总计：§f" + remainTotal + " §8/ §7原始 §f" + table.total()))));
         inv.setItem(53, named(Material.REDSTONE, "§7电量", List.of(
                 legacy("§7当前：§e" + charge + " §7/ §e" + CAPACITY + " J"),
                 legacy("§7消耗：§e" + ENERGY_PER_SECOND + " J/s"))));
