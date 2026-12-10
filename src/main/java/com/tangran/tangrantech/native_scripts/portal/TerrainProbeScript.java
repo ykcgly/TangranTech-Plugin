@@ -84,7 +84,7 @@ public final class TerrainProbeScript implements NativeLifecycleScript {
 
     @Override
     public Iterable<Listener> listeners() {
-        return List.of(new ProbeMenuListener(), new ProbeIndexListener());
+        return List.of(new ProbeMenuListener(), new ProbeIndexListener(), new ProbeGate());
     }
 
     // ==================================================================
@@ -278,6 +278,36 @@ public final class TerrainProbeScript implements NativeLifecycleScript {
         @Override
         public Inventory getInventory() {
             return inventory;
+        }
+    }
+
+    /**
+     * 未通电拦截：在 Slimefun 打开机器菜单<b>之前</b>把它掐掉。
+     *
+     * <p>为什么不能在 {@code onUse} 里拦：Slimefun 的 SlimefunItemInteractListener 是
+     * 裸 {@code @EventHandler}（NORMAL、不看 PlayerInteractEvent 的取消标记），且它
+     * 先于本插件注册——同优先级按注册顺序执行，右键事件走到脚本的
+     * {@code setCancelled(true)} 时机器界面早就开出来了（先开界面、再弹提示）。</p>
+     *
+     * <p>干净的分界点：Slimefun 在 openMenu 之前会派发可取消的
+     * {@link io.github.thebusybiscuit.slimefun4.api.events.PlayerRightClickEvent}，
+     * {@code cancel()} 把 item/block 双置 DENY，rightClickBlock（内含菜单开启）
+     * 整个跳过。本监听只在「探测器未通电」时取消它，通电流程不受影响。</p>
+     */
+    private static final class ProbeGate implements Listener {
+
+        @EventHandler(priority = EventPriority.LOW)
+        public void onRightClick(
+                io.github.thebusybiscuit.slimefun4.api.events.PlayerRightClickEvent event) {
+            try {
+                var sfBlock = event.getSlimefunBlock();
+                if (sfBlock.isEmpty() || !ITEM_ID.equalsIgnoreCase(sfBlock.get().getId())) return;
+                Block block = event.getClickedBlock().orElse(null);
+                if (block == null) return;
+                if (chargeOf(block) <= 0) event.cancel();   // 未通电：菜单不开，只留提示
+            } catch (Throwable ignored) {
+                // 判定失败不拦截，走原有行为
+            }
         }
     }
 

@@ -74,6 +74,15 @@
   「配方要求特定的附魔 / 属性 / 自定义数据」。
 - 编译器保存后提示「其中 N 种带自定义数据」，便于判断是否被误判成带数据材料。
 
+### 地形探测器：未通电右键只提示，不再打开机器界面
+
+Slimefun 的 `SlimefunItemInteractListener` 是裸 `@EventHandler`（NORMAL、不看
+PlayerInteractEvent 的取消标记）且先注册先执行——脚本里 `setCancelled(true)`
+拦不住它，未通电右键时机器界面先开出来、提示后弹。现改在 Slimefun openMenu
+之前分发的可取消事件 `PlayerRightClickEvent` 上拦截：探测器未通电时 cancel
+（item/block 双 DENY，菜单开启的 rightClickBlock 整个跳过），玩家只看到
+「未通电」提示；通电流程不变。
+
 ### GEO 资源改为自有数据库账本（不再挂粘液 GEO 体系）
 
 背景：附属的地理资源此前在粘液本体的 GEO 体系里反复纠缠（探测结果出现在本体
