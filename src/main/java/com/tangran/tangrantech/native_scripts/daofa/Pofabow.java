@@ -982,51 +982,44 @@ public final class Pofabow {
             long now = System.currentTimeMillis();
 
             // 普通箭：清尾 + 末影人预结算
+            // （原实现每 tick「新建 keep 列表 + clear + addAll」重建三个列表——spark 实测
+            //   addAll/ArrayList 分配合计 ~0.35ms/tick；改为原地 removeIf，零分配）
             if (!NORMAL.isEmpty()) {
-                List<ArrowRec> keep = new ArrayList<>(NORMAL.size());
-                for (ArrowRec rec : NORMAL) {
+                NORMAL.removeIf(rec -> {
                     boolean ok;
                     try {
                         ok = rec.arrow != null && rec.arrow.isValid();
                     } catch (Throwable ignored) {
                         ok = false;
                     }
-                    if (!ok || (now - rec.born) > NORMAL_LIFE_MS) continue;
+                    if (!ok || (now - rec.born) > NORMAL_LIFE_MS) return true;
                     try {
                         Arrow arrow = rec.arrow;
                         LivingEntity pre = endermanOf(rec, arrow.getLocation());
                         if (pre != null) {
                             endermanPreHit(pre, arrow, rec, false);
-                            continue;   // 已结算并收箭
+                            return true;   // 已结算并收箭
                         }
                     } catch (Throwable ignored) {
                         // 忽略
                     }
-                    keep.add(rec);
-                }
-                NORMAL.clear();
-                NORMAL.addAll(keep);
+                    return false;
+                });
             }
 
             // 已回血记录清尾
             if (!HEALED.isEmpty()) {
-                List<Arrow> keep = new ArrayList<>(HEALED.size());
-                for (Arrow a : HEALED) {
-                    boolean ok;
+                HEALED.removeIf(a -> {
                     try {
-                        ok = a != null && a.isValid();
+                        return a == null || !a.isValid();
                     } catch (Throwable ignored) {
-                        ok = false;
+                        return true;
                     }
-                    if (ok) keep.add(a);
-                }
-                HEALED.clear();
-                HEALED.addAll(keep);
+                });
             }
 
             // 特殊箭：寿命 + 轨迹 + 末影人预结算
-            List<ArrowRec> keep = new ArrayList<>(SPECIAL.size());
-            for (ArrowRec rec : SPECIAL) {
+            SPECIAL.removeIf(rec -> {
                 Arrow a = rec.arrow;
                 boolean ok;
                 try {
@@ -1040,14 +1033,14 @@ public final class Pofabow {
                     } catch (Throwable ignored) {
                         // 忽略
                     }
-                    continue;
+                    return true;
                 }
                 try {
                     Location loc = a.getLocation();
                     LivingEntity pre = endermanOf(rec, loc);
                     if (pre != null) {
                         endermanPreHit(pre, a, rec, true);
-                        continue;   // 已结算并收箭
+                        return true;   // 已结算并收箭
                     }
                     try {
                         loc.getWorld().spawnParticle(org.bukkit.Particle.END_ROD,
@@ -1058,10 +1051,8 @@ public final class Pofabow {
                 } catch (Throwable ignored) {
                     // 忽略
                 }
-                keep.add(rec);
-            }
-            SPECIAL.clear();
-            SPECIAL.addAll(keep);
+                return false;
+            });
         } catch (Throwable ignored) {
             // 忽略
         }

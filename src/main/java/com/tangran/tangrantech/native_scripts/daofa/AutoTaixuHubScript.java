@@ -8,8 +8,12 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Random;
+import java.util.Set;
+import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
+import me.mrCookieSlime.CSCoreLibPlugin.general.Inventory.ChestMenu;
 import me.mrCookieSlime.Slimefun.api.inventory.BlockMenu;
 import org.bukkit.Location;
 import org.bukkit.Material;
@@ -99,6 +103,23 @@ public final class AutoTaixuHubScript implements NativeLifecycleScript {
     /** 位置 key → 当前进度（0..5）。 */
     private static final ConcurrentHashMap<String, Integer> PROGRESS = new ConcurrentHashMap<>();
 
+    /**
+     * BlockMenu → 位置 key（{@link #keyOf} 的记忆化）。
+     *
+     * <p>每 tick 现拼 {@code 世界名:x:y:z} 字符串曾是本脚本第二大开销（spark 2600ms）；
+     * 菜单实例与机器方块同生命周期，弱引用表记忆化后拼串 + 字符串哈希都只做一次，
+     * 机器拆除后条目随之回收。</p>
+     */
+    private static final Map<BlockMenu, String> KEYS =
+            Collections.synchronizedMap(new WeakHashMap<>());
+
+    /** 已挂「打开界面即渲染」钩子的菜单（防重复注册）。 */
+    private static final Set<BlockMenu> OPEN_HOOKS =
+            Collections.newSetFromMap(new WeakHashMap<>());
+
+    /** 位置 key → 上次渲染到界面的进度。相同值不重建 meta（每 tick 全量重建曾是最大开销）。 */
+    private static final Map<String, Integer> RENDERED = new ConcurrentHashMap<>();
+
     /** 可作为物品的原版材质池，首次使用时构建。 */
     private static volatile List<Material> allItems;
 
@@ -111,8 +132,10 @@ public final class AutoTaixuHubScript implements NativeLifecycleScript {
             BlockMenu menu = info.menu();
             if (menu == null) return null;
 
-            Location loc = info.block().getLocation();
-            String key = locKey(loc);
+            installOpenHook(menu);
+            String key = keyOf(menu);
+            // BlockMenu.getLocation() 返回内部字段引用（不新建对象），比 block.getLocation() 便宜
+            Location loc = menu.getLocation();
             long now = System.currentTimeMillis();
             int progress = PROGRESS.getOrDefault(key, 0);
 
@@ -127,11 +150,11 @@ public final class AutoTaixuHubScript implements NativeLifecycleScript {
             if (last == null) {
                 // 空闲态：输入槽有命轨星屑才记下起点（此刻 0%，第一次 20% 在 5 秒后）
                 if (!isInput(menu.getItemInSlot(INPUT_SLOT))) {
-                    updateProgress(menu, 0);
+                    renderIfViewed(menu, key, 0);
                     return null;
                 }
                 LAST_STEP.put(key, now);
-                updateProgress(menu, 0);
+                renderIfViewed(menu, key, 0);
                 return null;
             }
 
@@ -141,7 +164,7 @@ public final class AutoTaixuHubScript implements NativeLifecycleScript {
 
             progress++;
             PROGRESS.put(key, progress);
-            updateProgress(menu, progress);
+            renderIfViewed(menu, key, progress);
             // 每完成 20% 从音效池里随机挑一个播放
             playFishingSound(loc);
 
@@ -166,7 +189,7 @@ public final class AutoTaixuHubScript implements NativeLifecycleScript {
             consumeInput(menu);
             PROGRESS.put(key, 0);
             LAST_STEP.remove(key);          // 清零起点，下一轮重新计时
-            updateProgress(menu, 0);
+            renderIfViewed(menu, key, 0);
             try {
                 loc.getWorld().playSound(loc.clone().add(0.5, 0.5, 0.5),
                         "entity.experience_orb.pickup", 1.0f, 1.5f);
@@ -176,14 +199,44 @@ public final class AutoTaixuHubScript implements NativeLifecycleScript {
         } else {
             // 输出满（或产出异常）：不扣输入、保持满进度，等玩家取货后重试
             PROGRESS.put(key, PROGRESS_MAX);
-            updateProgress(menu, BAR_LENGTH);
+            renderIfViewed(menu, key, BAR_LENGTH);
         }
+    }
+
+    /** 菜单的位置 key（{@link #KEYS} 记忆化；菜单实例与方块同生命周期）。 */
+    private static String keyOf(BlockMenu menu) {
+        String key = KEYS.get(menu);
+        if (key == null) {
+            key = locKey(menu.getLocation());
+            KEYS.put(menu, key);
+        }
+        return key;
     }
 
     /** 位置 key（世界名 + 整数坐标）。 */
     private static String locKey(Location loc) {
         return loc.getWorld().getName() + ':' + loc.getBlockX() + ':'
                 + loc.getBlockY() + ':' + loc.getBlockZ();
+    }
+
+    /**
+     * 给菜单挂「打开界面即渲染」钩子（本体 {@link ChestMenu#addMenuOpeningHandler}），
+     * 每台机器只挂一次。
+     *
+     * <p>渲染改为<b>只在有玩家看着界面时发生</b>（spark 实测每 tick 全量重建
+     * setItemMeta + 文本反序列化占 2.8% 线程时间，且绝大多数时刻没人看）；
+     * 打开的瞬间由本钩子立即渲染一次，之后开着界面时由 tick 按「进度变化才重建」刷新。</p>
+     */
+    private static void installOpenHook(BlockMenu menu) {
+        if (!OPEN_HOOKS.add(menu)) return;
+        menu.addMenuOpeningHandler(player -> {
+            try {
+                String key = keyOf(menu);
+                renderNow(menu, key, PROGRESS.getOrDefault(key, 0));
+            } catch (Throwable ignored) {
+                // 打开时渲染失败不影响机器工作
+            }
+        });
     }
 
     /** 随机挑一个钓鱼浮标音效播放。 */
@@ -220,8 +273,30 @@ public final class AutoTaixuHubScript implements NativeLifecycleScript {
         }
     }
 
-    /** 刷新第 49 格的进度条（屏障 + 名称 + 5 格条形 lore）。 */
-    private static void updateProgress(BlockMenu menu, int progress) {
+    /** 有玩家看着界面才渲染；进度与上次相同则跳过（不重建 meta）。 */
+    private static void renderIfViewed(BlockMenu menu, String key, int progress) {
+        try {
+            if (!menu.hasViewer()) return;
+            Integer last = RENDERED.get(key);
+            if (last != null && last == progress) return;
+            renderNow(menu, key, progress);
+        } catch (Throwable ignored) {
+            // 渲染跳过失败不影响主流程
+        }
+    }
+
+    /** 无条件渲染（打开界面的瞬间 / 进度变化的下一次 tick 调用）。 */
+    private static void renderNow(BlockMenu menu, String key, int progress) {
+        try {
+            RENDERED.put(key, progress);
+            render(menu, progress);
+        } catch (Throwable ignored) {
+            // 渲染失败不影响主流程
+        }
+    }
+
+    /** 渲染第 49 格的进度条（屏障 + 名称 + 5 格条形 lore）。 */
+    private static void render(BlockMenu menu, int progress) {
         try {
             ItemStack it = new ItemStack(Material.BARRIER);
             ItemMeta meta = it.getItemMeta();

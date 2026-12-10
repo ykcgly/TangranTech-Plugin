@@ -74,6 +74,26 @@
   「配方要求特定的附魔 / 属性 / 自定义数据」。
 - 编译器保存后提示「其中 N 种带自定义数据」，便于判断是否被误判成带数据材料。
 
+### spark 热点修复：删除血量看门狗 + 太虚枢机/破法弓每 tick 开销
+
+spark 实测（1 人在线，25 分钟）：`watchdogTick` 34580ms（7.4% ≈ 1.13ms/tick，
+占中位 MSPT 约 30%）、`AutoTaixuHubScript` 12920ms（2.8%）、`Pofabow.tick`
+10770ms（2.3%）为糖然前三热点。
+
+- **删除血量看门狗**（方案 b）：`startWatchdog / watchdogTick / WD_EARTH 追踪集 /
+  WD_LAST_HP / WD_ALLOWED / WD_MSG_AT / 选中缓存与 invalidateSelected` 整套移除。
+  厚土防护保留两道**纯事件**层：事件层物理压 1 / 魔法免疫（onDamageHighest）+
+  死亡闸门（onDeath 取消 setHealth(0) 类击杀并回到 1 HP）。移除代价：非致死性
+  无事件掉血（别的插件 setHealth 压血不致死）不再回滚。`onDamageMonitor` 瘦身为
+  只记「最近伤害事件时间」（死亡闸门的判定数据源）。
+- **自动太虚枢机**：进度条改为「有玩家打开界面才渲染」——本体
+  `ChestMenu.addMenuOpeningHandler` 开界面即渲染，tick 里 `hasViewer()` + 
+  进度未变则跳过（原来空闲态/输出满态每 tick 全量重建 ItemStack+meta+两段
+  文本反序列化）；`locKey` 按菜单实例记忆化（WeakHashMap），不再每 tick 现拼
+  坐标字符串；Location 取自 `menu.getLocation()` 内部引用。
+- **破法弓**：三个箭记录列表的「新建 keep + clear + addAll」每 tick 重建改为
+  原地 `removeIf`，零分配。
+
 ### 厚土地心火：事件层吸收三处改进（参考纯事件方案）
 
 `onDamageHighest` 对齐纯事件方案的三处改进：魔法免疫集合加入监守者音爆

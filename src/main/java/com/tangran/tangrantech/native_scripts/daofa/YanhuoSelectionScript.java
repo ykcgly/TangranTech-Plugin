@@ -74,21 +74,21 @@ import com.tangran.tangrantech.native_scripts.daofa.boss.BossChallengeState;
  *   <li>{@code TR_YH06} 曜日净世炎：命中时召唤 3×3 光灵箭雨。</li>
  * </ul>
  *
- * <p><b>厚土地心火的「setHealth 看门狗」</b>（原脚本注释里的完整背景）：有些外部武器的伤害
+ * <p><b>厚土地心火的「setHealth 击杀防护」</b>（原脚本注释里的完整背景）：有些外部武器的伤害
  * 完全不走 {@code EntityDamageEvent}，而是直接写 {@code setHealth}——例如魔法2 的星屑剑
  * （近战额外伤害 = 伤害×3.8 + 目标最大生命×8%，外加每秒 5% 最大生命的流血），
  * 以及逻辑工艺的激光枪（可通过 {@code AddUtils.damageGeneric} 直接归零）。
- * 事件层拦不住，所以这里用两道机制兜住：</p>
+ * 事件层拦不住伤害事件，防护由两道<b>纯事件</b>机制兜住：</p>
  * <ol>
- *   <li>MONITOR 监听记录「最近一次真正走伤害事件的时间」以及「本刻事件允许的伤害额度」
- *       （生物物理攻击最多放行 1 点，其它按事件最终伤害）；</li>
- *   <li>每刻比对血量：厚土玩家在「额度不够」的情况下掉血 → 判定为 setHealth 类伤害并回滚。
- *       <b>回滚后必须把基准血量也改成回滚后的值</b>，否则基准会一路采用「已被扣过」的血量，
- *       每次伤害都把基准往下拉一截，最终仍会被磨死（原脚本日志记录过
- *       1185→1080→1077→864→554→142 这种一路下滑）。</li>
+ *   <li>事件层：物理攻击只 1 点、魔法直接免疫（{@code onDamageHighest}，HIGHEST 优先级）；</li>
+ *   <li>死亡闸门：{@code onDeath}（PlayerDeathEvent）——「最近 150ms 内没有任何伤害事件」
+ *       就说明是 setHealth 类直接击杀（否则 {@code lastDamageCause} 会指向
+ *       「上一次物理伤害」而漏判），取消死亡并回到 1 HP。</li>
  * </ol>
- * <p>死亡判定另加一道 150ms 的宽限窗口：最近 150ms 内没有任何伤害事件，就说明是
- * setHealth 类直接击杀（否则 {@code lastDamageCause} 会指向「上一次物理伤害」而漏判）。</p>
+ * <p><b>历史</b>：旧版还有第三层「每刻血量看门狗」（比对基准血量、回滚无事件掉血），
+ * spark 实测在 1 名玩家在线时就要 1.1ms/tick（占中位 MSPT 的 30%），2026-12-10 移除。
+ * 移除代价：非致死性的无事件掉血（别的插件 {@code setHealth(10)} 压血不致死）不再回滚；
+ * 致死路径由死亡闸门兜住，免死语义不变。
  *
  * <p>与原脚本的差异：</p>
  * <ul>
@@ -144,10 +144,8 @@ public final class YanhuoSelectionScript implements NativeLifecycleScript {
     private static final long HIT_COOLDOWN_MS = 150L;
     private static final long BEAM_HIT_COOLDOWN_MS = 50L;
 
-    /** 看门狗判定「最近有伤害事件」的宽限窗口（ms）。 */
+    /** 死亡闸门判定「最近有伤害事件」的宽限窗口（ms）。 */
     private static final long WATCHDOG_GRACE_MS = 150L;
-    /** 看门狗提示节流（ms）。 */
-    private static final long WATCHDOG_MSG_INTERVAL_MS = 2000L;
 
     /** 一种异火：id / 名称 / 描述。 */
     private record Yanhuo(String id, String name, List<String> desc) {}
@@ -218,31 +216,15 @@ public final class YanhuoSelectionScript implements NativeLifecycleScript {
 
     // ---------------- 厚土地心火状态 ----------------
 
-    private static final Map<UUID, Long> WD_EVENT_AT = new ConcurrentHashMap<>();
-    private static final Map<UUID, Double> WD_ALLOWED = new ConcurrentHashMap<>();
-    private static final Map<UUID, Double> WD_LAST_HP = new ConcurrentHashMap<>();
-
     /**
-     * 厚土追踪集：当前选中厚土地心火的玩家（按存档口径）。
+     * 玩家最近一次「真正走伤害事件」的时间戳。
      *
-     * <p>看门狗只遍历这个集合、<b>不再每刻全玩家扫描</b>。维护点全部事件化：</p>
-     * <ul>
-     *   <li>选择状态变化的唯一入口 {@link #setSelected} → {@link #invalidateSelected}
-     *       → {@link #syncEarthTrack}（增 / 删）；</li>
-     *   <li>玩家上线 → {@code onJoin} 补一次同步（重启 / 重载后集合是空的）；</li>
-     *   <li>下线 → {@code onQuit} 清掉（重进时 join 会按存档重新收录）。</li>
-     * </ul>
-     *
-     * <p>由此产生的不变量：{@link #WD_LAST_HP} 里只会有厚土玩家，
-     * {@code onDamageMonitor} 据此用一次 {@code containsKey} 就能过滤掉非厚土的受伤事件。
-     * 二阶段挑战封印是动态判定（{@link BossChallengeState#isPhaseTwoLocked}），
-     * 不影响本集合——挑战期间玩家已被 {@code challengeClear} 清空选择而移出集合。</p>
+     * <p>死亡闸门（{@code onDeath}）用它判定「setHealth 类直接击杀」：
+     * 最近 {@link #WATCHDOG_GRACE_MS} 内没有任何伤害事件的死亡 = 别的插件直接
+     * 把血量写零，免疫。厚土玩家才需要维护，但事件层多记一次 CHM put 成本可忽略
+     * （全玩家都记，省一次追踪集判断）。</p>
      */
-    private static final Set<UUID> WD_EARTH = ConcurrentHashMap.newKeySet();
-
-    private static final Map<UUID, Long> WD_MSG_AT = new ConcurrentHashMap<>();
-
-    private static volatile BukkitTask watchdogTask;
+    private static final Map<UUID, Long> WD_EVENT_AT = new ConcurrentHashMap<>();
 
     private record Beam(double ox, double oy, double oz,
                         double dx, double dy, double dz, int dist) {}
@@ -398,45 +380,6 @@ public final class YanhuoSelectionScript implements NativeLifecycleScript {
         if (!(data.get("owned") instanceof List)) data.put("owned", new ArrayList<>());
         data.put("selected", id);
         AddonPaths.writeJson(yanhuoFile(playerName), data);
-        invalidateSelected(playerName);
-    }
-
-    /**
-     * 选择状态变化后的同步点（选中状态只在 {@link #setSelected} 里变化：
-     * 玩家自选与挑战清空都会走到这里）。
-     *
-     * <p>看门狗不再做每刻全玩家扫描，改为维护厚土追踪集（{@link #WD_EARTH}）——
-     * 这里按当前存档选择把玩家同步进 / 出集合；上线时补一次同步
-     * （重启 / 重载后集合为空），比轮询便宜得多。</p>
-     */
-    private static void invalidateSelected(String playerName) {
-        if (playerName == null) return;
-        try {
-            for (Player p : Bukkit.getOnlinePlayers()) {
-                if (p.getName().equalsIgnoreCase(playerName)) {
-                    syncEarthTrack(p);
-                    return;
-                }
-            }
-        } catch (Throwable ignored) {
-            // 同步失败最多护血延迟到下次选择变化 / 重新上线
-        }
-    }
-
-    /** 按当前存档选择，把玩家同步进 / 出厚土追踪集（{@link #WD_EARTH} 的唯一写入口）。 */
-    private static void syncEarthTrack(Player p) {
-        UUID uuid = p.getUniqueId();
-        try {
-            if (EARTH_ID.equals(selectedYanhuo(p.getName()))) {
-                WD_EARTH.add(uuid);
-            } else {
-                WD_EARTH.remove(uuid);
-                WD_LAST_HP.remove(uuid);   // 基准与额度一起清，回滚额度不跨状态残留
-                WD_ALLOWED.remove(uuid);
-            }
-        } catch (Throwable ignored) {
-            WD_EARTH.remove(uuid);
-        }
     }
 
     /** 供 BOSS战 在挑战期间调用：删掉当前异火选择并收掉异火带来的被动。 */
@@ -1024,91 +967,8 @@ public final class YanhuoSelectionScript implements NativeLifecycleScript {
     }
 
     // ------------------------------------------------------------------
-    // 厚土地心火
+    // 厚土地心火：死亡闸门辅助
     // ------------------------------------------------------------------
-
-    private static void startWatchdog() {
-        if (watchdogTask != null) return;
-        watchdogTask = Bukkit.getScheduler().runTaskTimer(
-                com.tangran.tangrantech.native_scripts.NativePluginHelper.javaPlugin(),
-                YanhuoSelectionScript::watchdogTick, 1L, 1L);
-    }
-
-    /**
-     * 每刻比对血量，回滚「没有对应伤害事件」的掉血 —— <b>只遍历厚土追踪集</b>。
-     *
-     * <p>原实现每刻遍历 {@code Bukkit.getOnlinePlayers()}：非厚土玩家全部白走一遍
-     * （isDead + 2 次 CHM 操作 + 选中缓存维护，spark 实测无用功占主线程 0.5%+）。
-     * 现在追踪集（{@link #WD_EARTH}）由选择变化 / 上线 / 下线事件维护，
-     * 集合通常为空，本循环零工作；语义不变——厚土玩家的护血回滚行为完全一致。</p>
-     *
-     * <p>由此产生的不变量：{@link #WD_LAST_HP} 里只会有厚土玩家，
-     * {@code onDamageMonitor} 据此用一次 {@code containsKey} 就能过滤掉非厚土的受伤事件。</p>
-     */
-    private static void watchdogTick() {
-        if (WD_EARTH.isEmpty()) return;
-        try {
-            long now = System.currentTimeMillis();
-            for (UUID uuid : WD_EARTH) {
-                try {
-                    Player p = Bukkit.getPlayer(uuid);
-                    if (p == null) continue;   // 已下线：onQuit 清理 / onJoin 重新收录
-
-                    // ---------- 二阶段挑战封印：动态判定（选择封印的语义） ----------
-                    boolean phase2 = false;
-                    try {
-                        phase2 = BossChallengeState.isPhaseTwoLocked(p);
-                    } catch (Throwable ignored) {
-                        // 探测失败按未锁定处理
-                    }
-                    if (phase2) {
-                        // 挑战期间不护不回滚，但必须继续维护血量基准 —— 否则解锁后
-                        // 基准还停在挑战前，玩家在挑战里掉的血会被当成「无事件掉血」错误回滚
-                        WD_LAST_HP.put(uuid, p.isDead() ? 0.0 : p.getHealth());
-                        WD_ALLOWED.put(uuid, 0.0);
-                        continue;   // 本刻按未选中处理：厚土免死等被动全部失效
-                    }
-
-                    if (p.isDead()) {
-                        WD_LAST_HP.put(uuid, 0.0);
-                        WD_ALLOWED.put(uuid, 0.0);
-                        continue;
-                    }
-
-                    double hp = p.getHealth();
-                    Double lastBoxed = WD_LAST_HP.get(uuid);
-                    double allowed = WD_ALLOWED.getOrDefault(uuid, 0.0);
-                    WD_LAST_HP.put(uuid, hp);
-                    WD_ALLOWED.put(uuid, 0.0);   // 允许额度只在本刻生效
-
-                    if (lastBoxed == null) continue;
-                    double last = lastBoxed;
-                    if (hp >= last - 0.001) continue;   // 没掉血
-                    double lost = last - hp;
-                    // 只放行「本刻伤害事件算出来的额度」：星屑剑那类紧跟正规命中一起发生的
-                    // setHealth 额外伤害会超出这个额度，多出来的部分被补回；没有事件时额度为 0，全额补回
-                    if (lost <= allowed + 0.05) continue;
-
-                    double back = Math.min(last - allowed, p.getMaxHealth());
-                    if (!(back > 0)) back = 1.0;
-                    if (back > hp) p.setHealth(back);
-                    // 关键：回滚后把「基准血量」也改成回滚后的值。否则基准会一路采用
-                    // 「已被扣过」的血量，每次伤害都把基准往下拉一截，最终仍会被磨死。
-                    WD_LAST_HP.put(uuid, back);
-
-                    if ((lost - allowed) >= 1.0
-                            && (now - WD_MSG_AT.getOrDefault(uuid, 0L)) > WATCHDOG_MSG_INTERVAL_MS) {
-                        WD_MSG_AT.put(uuid, now);
-                        p.sendMessage("§a厚土地心火护住了你的生命！");
-                    }
-                } catch (Throwable ignored) {
-                    // 单个玩家失败跳过
-                }
-            }
-        } catch (Throwable ignored) {
-            // 看门狗绝不抛异常
-        }
-    }
 
     /** 玩家最近是否「真的」受过伤害。 */
     private static boolean hadRecentDamageEvent(Player player) {
@@ -1118,37 +978,6 @@ public final class YanhuoSelectionScript implements NativeLifecycleScript {
         } catch (Throwable ignored) {
             return true;
         }
-    }
-
-    /**
-     * 是否「生物物理攻击」。
-     *
-     * <p>原脚本注释说明：有些插件用自定义伤害源（{@code getCause()} 会是 CUSTOM）打人，
-     * 所以除了看 Cause，还兜底看「施加者」——只要施加者是生物、或生物射出的弹射物，
-     * 就算物理攻击。</p>
-     */
-    private static boolean isPhysicalHit(EntityDamageEvent event) {
-        try {
-            EntityDamageEvent.DamageCause cause = event.getCause();
-            if (cause == EntityDamageEvent.DamageCause.ENTITY_ATTACK
-                    || cause == EntityDamageEvent.DamageCause.ENTITY_SWEEP_ATTACK) {
-                return true;
-            }
-        } catch (Throwable ignored) {
-            // 继续看施加者
-        }
-        try {
-            if (event instanceof EntityDamageByEntityEvent byEntity) {
-                Entity damager = byEntity.getDamager();
-                if (damager instanceof LivingEntity) return true;
-                if (damager instanceof Projectile proj) {
-                    return proj.getShooter() instanceof LivingEntity;
-                }
-            }
-        } catch (Throwable ignored) {
-            // 忽略
-        }
-        return false;
     }
 
     // ------------------------------------------------------------------
@@ -1187,10 +1016,6 @@ public final class YanhuoSelectionScript implements NativeLifecycleScript {
 
     @Override
     public Iterable<Listener> listeners() {
-        startWatchdog();
-        // 启动 / reload 时给在线玩家补一次厚土追踪同步（追踪集是内存态，之后
-        // 靠 onJoin / 选择变化维护——没有这一步，reload 后已选厚土的玩家会漏护）
-        for (Player p : Bukkit.getOnlinePlayers()) syncEarthTrack(p);
         return Collections.singletonList(new YanhuoListener());
     }
 
@@ -1412,39 +1237,14 @@ public final class YanhuoSelectionScript implements NativeLifecycleScript {
         }
 
         /**
-         * 看门狗数据源：记录「最近一次伤害事件时间」+「本刻事件允许的伤害额度」。
-         *
-         * <p>额度规则：生物物理攻击最多放行 1 点（和厚土描述一致，事件层被别的插件改大也照样压回 1），
-         * 其它伤害按事件最终伤害放行；超出的部分（星屑剑那类直接 setHealth 的额外伤害）由看门狗补回。</p>
+         * 看门狗数据源：记录「最近一次伤害事件时间」，供死亡闸门判定「setHealth 类击杀」。
+         * 全玩家都记——事件层多一次 CHM put 成本可忽略，省掉厚土追踪集判断。
          */
         @EventHandler(priority = EventPriority.MONITOR)
         public void onDamageMonitor(EntityDamageEvent event) {
             try {
                 if (!(event.getEntity() instanceof Player player)) return;
-                UUID uuid = player.getUniqueId();
-                // 看门狗只消费厚土玩家的额度（watchdogTick 的不变量：WD_LAST_HP 只含厚土玩家）。
-                // 非厚土玩家的每次受伤原本都白做一次 merge + put，还会误把额度留给之后切厚土的时刻
-                if (!WD_LAST_HP.containsKey(uuid)) return;
-                double dmg;
-                try {
-                    dmg = event.getFinalDamage();
-                } catch (Throwable ignored) {
-                    try {
-                        dmg = event.getDamage();
-                    } catch (Throwable ignored2) {
-                        dmg = 0;
-                    }
-                }
-                if (!(dmg > 0)) dmg = 0;
-
-                double allowedAdd = dmg;
-                try {
-                    if (isPhysicalHit(event)) allowedAdd = Math.min(dmg, 1.0);
-                } catch (Throwable ignored) {
-                    // 用原始伤害
-                }
-                WD_ALLOWED.merge(uuid, allowedAdd, Double::sum);
-                WD_EVENT_AT.put(uuid, System.currentTimeMillis());
+                WD_EVENT_AT.put(player.getUniqueId(), System.currentTimeMillis());
             } catch (Throwable ignored) {
                 // 忽略
             }
@@ -1486,20 +1286,13 @@ public final class YanhuoSelectionScript implements NativeLifecycleScript {
 
         @EventHandler(priority = EventPriority.NORMAL)
         public void onJoin(PlayerJoinEvent event) {
-            // 厚土追踪集按存档重新收录（重启 / 重载后集合为空，看门狗靠这里补齐）
-            syncEarthTrack(event.getPlayer());
             restoreCangmingIfSelected(event.getPlayer());
         }
 
-        /** 下线清理：追踪集与看门狗的每玩家状态都是内存态，重进由 onJoin 按存档重建。 */
+        /** 下线清理：死亡闸门的时间表是内存态，重进后事件会重新填充。 */
         @EventHandler(priority = EventPriority.MONITOR)
         public void onQuit(PlayerQuitEvent event) {
-            UUID uuid = event.getPlayer().getUniqueId();
-            WD_EARTH.remove(uuid);
-            WD_LAST_HP.remove(uuid);
-            WD_ALLOWED.remove(uuid);
-            WD_EVENT_AT.remove(uuid);
-            WD_MSG_AT.remove(uuid);
+            WD_EVENT_AT.remove(event.getPlayer().getUniqueId());
         }
 
         @EventHandler(priority = EventPriority.NORMAL)
@@ -1512,10 +1305,6 @@ public final class YanhuoSelectionScript implements NativeLifecycleScript {
 
     /** 供调试/卸载使用。 */
     public static void shutdown() {
-        if (watchdogTask != null) {
-            cancel(watchdogTask);
-            watchdogTask = null;
-        }
         ACTIVE.clear();
         for (BukkitTask t : PARTICLE_TASKS.values()) cancel(t);
         for (BukkitTask t : BEAM_DAMAGE_TASKS.values()) cancel(t);
