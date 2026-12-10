@@ -53,7 +53,6 @@ import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
 import org.bukkit.scheduler.BukkitTask;
 import org.bukkit.util.Vector;
-import com.tangran.tangrantech.native_scripts.daofa.RealmScript;
 import com.tangran.tangrantech.native_scripts.daofa.boss.BossChallengeState;
 
 /**
