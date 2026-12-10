@@ -302,7 +302,6 @@ public final class SuperBlocks implements Listener {
         MONITOR.clear();
         FIRST_TICKS.clear();
         DIRTY.clear();
-        TTStructureMissingHint.shutdown();
     }
 
     /** 核心被放置：记录玩家朝向（持久化，重启不丢）。 */
@@ -441,8 +440,6 @@ public final class SuperBlocks implements Listener {
         CORE.remove(inst.core);
         FIRST_TICKS.remove(inst.core);
         removeProjectiles(inst);
-        // 核心没了，红色缺块提示也必须一起撤（含孤儿实体兜底扫描）
-        runSync(() -> TTStructureMissingHint.clear(inst.core));
     }
 
     // ==================================================================
@@ -523,7 +520,6 @@ public final class SuperBlocks implements Listener {
         } else if (!before && now) {
             inst.formed = true;
             noticeFormed(inst);
-            TTStructureMissingHint.clear(inst.core);   // 齐了就撤掉红色缺块提示
             if (inst.handle.flags().displayProjectiles()) removeProjectiles(inst);
         }
     }
@@ -579,7 +575,6 @@ public final class SuperBlocks implements Listener {
             inst.formed = now;
             if (now) {
                 noticeFormed(inst);
-                TTStructureMissingHint.clear(inst.core);
                 if (inst.handle.flags().displayProjectiles()) removeProjectiles(inst);
             } else {
                 if (inst.handle.flags().defaultNotice()) {
@@ -631,14 +626,6 @@ public final class SuperBlocks implements Listener {
 
         TTSuperMultiBlockMachine.SuperFlags flags = inst.handle.flags();
         boolean formed = inst.formed;
-
-        // 口木同款缺块提示：右键未成形的核心 → 一次性标出全部缺失格（红色发光 + 名称牌
-        // + 聊天栏绝对坐标），放对方块自动消失。放在切层分支之前，保证无论是否切层都会执行。
-        // 开凿者走同一入口（StructureHandle 统一后，右键未成形核心一律出提示）。
-        if (clickedCore && !formed && inst.handle.model() != null) {
-            TTStructureMissingHint.showMissing(p, inst.core,
-                    inst.handle.model().collectMissing(inst.core, inst.dir));
-        }
 
         // 未成形 + 点核心 + 允许换层：右键（noMenuWhenNotFormed 时）切换投影层；潜行=向下
         if (flags.allowSwitchDisplayLayer() && !formed && clickedCore) {
@@ -971,16 +958,59 @@ public final class SuperBlocks implements Listener {
     private static final String WRONG_TEAM = "tt_superblock_wrong";
 
     /** 找同一格上已存在的投影实体组（reload 后收养防叠影；方块与文字一起收）。 */
+    /**
+     * 收养该格已有的投影实体（插件 reload / 旧版本升级后，世界里的实体还活着；
+     * 不收养就会叠出第二套投影 —— 这是「一格两套投影」的来源之一）。
+     *
+     * <p>锚点分三个互不相交的区：<b>角点</b>（整数坐标，本引擎 BlockDisplay 的生成点）、
+     * <b>文字</b>（上方 +1.35，本引擎 TextDisplay 的生成点）、<b>中心</b>（+0.5,+0.5,+0.5，
+     * 已删除的缺块提示红标 ItemDisplay 的生成点）。角点/文字区收养同型实体、
+     * 清掉异型残留；中心区只清不放（本引擎已不用中心锚点）。
+     * 相邻格的锚点实体（如下方格的文字牌落在 +0.35）不在任何区内，绝不误杀。</p>
+     */
     private static List<Entity> findAdoptable(World w, Location l) {
         List<Entity> out = null;
-        for (Entity e : w.getNearbyEntities(l, 0.1, 0.1, 0.1)) {
-            if ((e.getType() == EntityType.BLOCK_DISPLAY || e.getType() == EntityType.TEXT_DISPLAY)
-                    && e.getPersistentDataContainer().has(DISPLAY_KEY, PersistentDataType.BOOLEAN)) {
+        Location corner = l;
+        Location center = l.clone().add(0.5, 0.5, 0.5);
+        Location text = l.clone().add(0.5, 1.35, 0.5);
+        for (Entity e : w.getNearbyEntities(l, 0.8, 1.9, 0.8)) {
+            if (!(e instanceof Display d)) continue;
+            if (!hasTangranTag(d)) continue;
+            Location el = d.getLocation();
+            if (el.getWorld() != l.getWorld()) continue;
+
+            boolean atBlock = near(el, corner, 0.15) && d.getType() == EntityType.BLOCK_DISPLAY;
+            boolean atText = near(el, text, 0.25) && d.getType() == EntityType.TEXT_DISPLAY;
+            if (atBlock || atText) {
                 if (out == null) out = new ArrayList<>(2);
-                out.add(e);
+                out.add(d);
+            } else if (near(el, corner, 0.15) || near(el, text, 0.25) || near(el, center, 0.08)) {
+                // 本格锚点上的异型实体（旧缺块提示红标 / 错位文字牌等）：清掉
+                clearGlowTeam(d);
+                if (!d.isDead() && d.isValid()) d.remove();
             }
+            // 其余（相邻格的锚点实体）不归本格管
         }
         return out;
+    }
+
+    /** 三轴差值均在 {@code r} 内（盒式近似距离）。 */
+    private static boolean near(Location a, Location b, double r) {
+        return Math.abs(a.getX() - b.getX()) <= r
+                && Math.abs(a.getY() - b.getY()) <= r
+                && Math.abs(a.getZ() - b.getZ()) <= r;
+    }
+
+    /** 实体 PDC 里有没有糖然命名空间的标记（本引擎投影 / 旧版提示等都算）。 */
+    private static boolean hasTangranTag(Entity e) {
+        try {
+            for (NamespacedKey k : e.getPersistentDataContainer().getKeys()) {
+                if (TT.plugin.getName().equals(k.getNamespace())) return true;
+            }
+        } catch (Throwable ignored) {
+            // PDC 读取失败当无标记
+        }
+        return false;
     }
 
     private static void removeProjectiles(Inst inst) {
