@@ -7,7 +7,7 @@ plugins {
 }
 
 group = "com.tangran"
-version = "2.2.1-standalone"
+version = "2.3.0-standalone"
 
 java {
     toolchain.languageVersion.set(JavaLanguageVersion.of(21))
