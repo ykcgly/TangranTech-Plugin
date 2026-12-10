@@ -101,6 +101,32 @@ geo_resources.yml 的供给基数 ± 偏差），之后探测界面与开凿者�
 - **迁移注意**：升级后已存在的区块在首次打开探测器时才建账；此前已开采的
   `mined` 记账保留，若新生成的储量小于已采量，剩余量按 0 显示（采完）。
 
+### 修复：开凿者右键被投影引擎接管（切不了投影层）
+
+**现象**：放下主体发射器后，空手右键只弹容器界面，切层 / 开关投影全部失效，
+三台 core（主体 + 应力 + 收集）表现一致。
+
+**根因**：{@code SuperBlocks.onInteract} 在 `EventPriority.LOW` 上接管了
+`MONITOR` / `CORE` 里所有位置——包括开凿者的三台 core——并在末尾
+`setCancelled(true)` 后自己开菜单。事件一 cancel，Slimefun 的
+`BlockUseHandler` 就不再派发，脚本层 `KaiZaoZheScript.onUse` 里那套
+「未成形切层 / 潜行开关投影 / 成形开探测器列表」永远收不到调用。
+
+而 `StructureHandle.flags()` 的注释本意是「开凿者不拦截右键」，
+但 `SuperFlags` 那几个 boolean 没有一个是「完全别碰事件」，
+所以意图落不了地——这是 2.2.0 投影合并（删 SmbPreview、supermb 并入
+SuperBlocks 引擎）时留下的右键归属空白。
+
+**修复**：给 `StructureHandle` 加显式开关，不靠 flags 组合猜：
+
+- 新增 `default boolean ownsRightClick() { return false; }`；
+- `SuperMbCore` / `SuperMbSatellite` 覆写为 `true`；
+- `onInteract` 拿到 `inst` 后立刻 `if (inst.handle.ownsRightClick()) return;` ——
+  **不接管也不 cancel**，事件原样留给 Slimefun 的 BlockUseHandler。
+
+`default` 方法保证其余机器（老 4 台超多方块等）一行不用改，行为完全不变。
+投影 / 结构判定 / 周期自愈不受影响，`onMachineTick`、`fullRescan`、`DIRTY` 照跑。
+
 ### 投影统一：删除红色缺块提示（TTStructureMissingHint）
 
 右键未成形核心时，旧的「缺块提示」会在**每个缺失格**生成一套红色发光物品 +

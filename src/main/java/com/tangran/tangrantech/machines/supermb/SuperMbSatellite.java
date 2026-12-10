@@ -241,6 +241,13 @@ public class SuperMbSatellite extends SlimefunItem implements InventoryBlock, En
     @Override
     public TTSuperMultiBlockMachine.SuperFlags flags() { return PROJ_FLAGS; }
 
+    /**
+     * 右键由本机器独占：未成形时切层 / 开关投影、成形后开界面，全部在脚本层
+     * （{@code KaiZaoZheScript.onUse}）处理，投影引擎不接管事件。
+     */
+    @Override
+    public boolean ownsRightClick() { return true; }
+
     @Override
     public SuperStructure model() { return structureModel; }
 

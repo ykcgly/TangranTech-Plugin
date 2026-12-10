@@ -172,6 +172,20 @@ public final class SuperBlocks implements Listener {
          * {@code ok()} 快照仅作参考，逐格判定以 {@code matchesBlock} 现算为准。</p>
          */
         java.util.List<SuperStructure.Cell> cells(Location core, SuperBlocks.Dir dir);
+
+        /**
+         * 右键是否完全由本机器自己的处理器独占（{@link #onInteract} 不接管、<b>不 cancel</b>）。
+         *
+         * <p><b>为什么必须有这个开关</b>：Slimefun 的机器右键走 {@code BlockUseHandler}，
+         * 它挂在 {@code PlayerInteractEvent} 之后。{@code onInteract} 一旦
+         * {@code setCancelled(true)}，Slimefun 就不再派发 BlockUseHandler——机器自己的
+         * 切层 / 开关投影 / 开界面全部失效，玩家看到的只有 {@code onInteract} 顺手开的那个菜单。</p>
+         *
+         * <p>开凿者三台（主体 + 两个卫星）右键逻辑都在脚本层
+         * （{@code KaiZaoZheScript.onUse} → {@code SuperBlocks.cycleLayerOf}），
+         * 因此返回 {@code true}。</p>
+         */
+        default boolean ownsRightClick() { return false; }
     }
 
     static final class Inst {
@@ -613,6 +627,11 @@ public final class SuperBlocks implements Listener {
             clickedCore = inst != null;
         }
         if (inst == null) return;
+
+        // 右键归机器自己管的（开凿者三台）：一律不碰事件。
+        // 这里 cancel 会掐断 Slimefun 的 BlockUseHandler，机器脚本就再也收不到 onUse，
+        // 表现为「右键只弹容器界面、切不了投影层」。投影 / 判定 / 自愈不受影响，照常走。
+        if (inst.handle.ownsRightClick()) return;
 
         try {
             if (!Slimefun.getProtectionManager().hasPermission(p, b, Interaction.INTERACT_BLOCK)) return;
