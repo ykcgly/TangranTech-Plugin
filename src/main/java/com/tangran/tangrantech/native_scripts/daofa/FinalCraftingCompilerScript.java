@@ -5,6 +5,7 @@ import com.tangran.tangrantech.TT;
 import com.tangran.tangrantech.native_scripts.NativeLifecycleScript;
 import com.tangran.tangrantech.native_scripts.NativePluginHelper;
 import com.tangran.tangrantech.util.AddonPaths;
+import com.tangran.tangrantech.util.ItemNbt;
 import com.tangran.tangrantech.util.Colors;
 import com.tangran.tangrantech.util.Views;
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
@@ -582,6 +583,7 @@ public final class FinalCraftingCompilerScript implements NativeLifecycleScript 
             }
 
             List<Map<String, Object>> ings = new ArrayList<>();
+            int strictCount = 0;
             for (int slot : CRAFT_SLOTS) {
                 ItemStack st = inv.getItem(slot);
                 if (st == null || st.getType().isAir()) continue;
@@ -590,6 +592,16 @@ public final class FinalCraftingCompilerScript implements NativeLifecycleScript 
                 Map<String, Object> m = ii.toJson();
                 m.put("slot", slot);
                 m.put("amount", st.getAmount());
+                // 白板材料（和按 id 现造的同款字节一致）不存 nbt —— 配方体积保持原样；
+                // 带附魔 / lore / PDC / 自定义数据的材料才存完整字节，并开启严格匹配。
+                if (ItemNbt.hasData(st, buildStack(ii, 1))) {
+                    String ingNbt = ItemNbt.base64Of(st);
+                    if (ingNbt != null) {
+                        m.put("nbt", ingNbt);
+                        m.put("strict", true);
+                        strictCount++;
+                    }
+                }
                 ings.add(m);
             }
             if (ings.isEmpty()) {
@@ -599,6 +611,9 @@ public final class FinalCraftingCompilerScript implements NativeLifecycleScript 
 
             Map<String, Object> rJson = rInfo.toJson();
             rJson.put("amount", result.getAmount());
+            // 成品永远存完整字节：否则玩家合出来的是白板，管理员摆上去的附魔/lore 全丢
+            String outNbt = ItemNbt.base64Of(result);
+            if (outNbt != null) rJson.put("nbt", outNbt);
 
             Map<String, Object> data = new LinkedHashMap<>();
             data.put("v", RECIPE_VERSION);
@@ -613,8 +628,20 @@ public final class FinalCraftingCompilerScript implements NativeLifecycleScript 
                 return;
             }
 
+            // 立刻让玩家侧配方缓存失效，管理员存完玩家就能看到，不用等 5 秒 TTL
+            try {
+                FinalCraftingTableScript.invalidateRecipeCache();
+            } catch (Throwable ignored) {
+                // 玩家侧脚本未加载时忽略
+            }
+
             player.sendMessage("§a配方已保存：§f" + file.getName() + "§7（材料 "
-                    + ings.size() + " 种，成品 " + rInfo.name() + " x" + result.getAmount() + "）");
+                    + ings.size() + " 种"
+                    + (strictCount > 0 ? "，其中 " + strictCount + " 种带自定义数据" : "")
+                    + "，成品 " + rInfo.name() + " x" + result.getAmount() + "）");
+            if (outNbt != null) {
+                player.sendMessage("§7成品已完整保存（附魔 / lore / 自定义数据都会保留）。");
+            }
             try {
                 player.playSound(player.getLocation(),
                         "ui.toast.challenge_complete", 1.0f, 1.2f);
