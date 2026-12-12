@@ -8,6 +8,82 @@
 
 ---
 
+## 2.3.1 — 2026-12-12
+
+**主题：投影朝向手动切换 + 两条管理员指令 + 控制台降噪。**
+
+### 投影朝向：Shift+右键 5 态循环
+
+核心方块上 **Shift+右键**循环切换投影，顺序：
+
+```
+自动/关闭 ──▶ 北 ──▶ 东 ──▶ 南 ──▶ 西 ──▶ 关闭 ──▶ 北 ──▶ …
+```
+
+也就是「前四次切换方向，第五次关闭投影」，如此往复。
+
+- 状态存核心方块数据 `TTManualDir`：缺失 = 自动（跟随方块 facing）；
+  `"0"`~`"3"` = 强制 北/东/南/西；`"off"` = 投影关闭（结构与判定照常，只是不生成投影实体）。
+- `SuperStructure.dirOfUncached` 最前面读它，**优先级高于方块 facing** ——
+  否则玩家一转投影方向，facing 又把方向拽回去。
+- 换方向要 **destroy + 重建 Inst**：`Inst.dir` 是 `final`，`correct` 缓存、
+  `layerYs` 层表、投影实体全是按建档方向算的，不重建会出现
+  「投影按新方向画、判定按旧方向算」的错位。
+- 分支放在 `ownsRightClick()` 判断**之前** —— 朝向是引擎能力，不该由各机器脚本各写一遍，
+  这样开凿者三台（`SuperMbCore` / `SuperMbSatellite`）也能直接用。
+
+### 填充棒跟随投影方向
+
+`LargeStructureFillScript` → `SuperMbRegistry.effectiveDir` → `SuperStructure.dirOf`
+链路本来就走 `dirOf`，所以 `TTManualDir` 一改，填充棒自动按新方向补格，
+`super_multi_block_machines` 的 `scanCells` 同样跟随。**无需额外改动。**
+
+### 新增 `/tr zkhct`：可视化删除终刻合成台配方
+
+```
+/tr zkhct    →  打开 54 格箱子，列出磁盘上的全部配方
+```
+
+- 每格显示成品本体（带 `nbt` 就用 `ItemNbt.fromBase64` 还原真实外观），
+  lore 给出成品 id / 材料数 / 文件名。
+- **点一下直接删除**：删原文件 → 调 `FinalCraftingTableScript.invalidateRecipeCache()`
+  → 玩家侧下次打开界面立刻看不到，不用重载插件、不用等 5 秒 TTL。
+  **不做备份**（按需求）。
+- 只列磁盘配方；jar 内置的（糖心 / 自动甘霖神龛）删不掉——
+  它们在插件包内部，删了下次更新又回来。
+- `TrCommand` 因此实现了 `Listener`，主类注册时一并挂上事件。
+
+### 新增 `/tr storage <玩家>`：代开玩家储物空间
+
+以目标玩家的**数据身份**打开储物空间，可正常增删物品，与他自己操作完全等价。
+
+实现上给 `MenuHolder` 加 `ownerName`：
+
+- `null` = 操作打开者自己的（玩家正常入口）；
+- 非 null = 操作目标玩家的，所有 `load` / `save` 都走它。
+
+**关键点：六个 `open*` 方法都要把 ownerName 落进新建的 holder。**
+只改 `handle*Click` 不够——`openCategory` / `openFudi` / `openLingpu` /
+`openFruitStorage` / `openDongtian` 各自 `new MenuHolder(...)`，
+漏传就会变成「界面显示的是对方的物品、实际改的是自己的存档」这种错位。
+返回主菜单 / 洞天福地时也要带上，否则点「返回」跳回自己家。
+
+### 控制台降噪
+
+超多方块每 200 tick 一次的「仍未成形: N/M 格就位」改走新的 `TT.debug`，**默认静默**。
+
+- 一台没搭完的机器就能持续刷控制台（两台未成形交替刷就满了）。
+- 排查结构问题时启动参数加 `-Dtangrantech.debug=true` 打开，
+  也可运行时调 `TT.setDebug(boolean)`。
+- 其余 284 处 `TT.log` 全是异常路径，**不动**。
+
+### `/tr help` 补两条指令说明
+
+`zkhct` / `storage` 归入管理段，用 `canUse()` 门控，
+和 `give` / `set` / `import` / `reload` 一样只对有 `tangrantech.admin` 的人显示。
+
+---
+
 ## 2.3.0 — 2026-12-10
 
 **主题：投影/GEO/厚土防护三项重构 + spark 热点治理。** 本版含行为语义变化与

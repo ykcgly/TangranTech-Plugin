@@ -423,7 +423,7 @@ public final class SuperBlocks implements Listener {
                     notice(core, p -> p.sendMessage("§a你已放置 " + handle.displayName()
                             + ". §a" + click + " 或 Shift+" + click + "以切换投影层."));
                 }
-                if (handle.flags().displayProjectiles()) {
+                if (handle.flags().displayProjectiles() && !manualProjectionOff(core)) {
                     spawnProjectiles(inst);
                 } else {
                     removeProjectiles(inst);
@@ -579,7 +579,10 @@ public final class SuperBlocks implements Listener {
                     } catch (Throwable ignored) {
                         // 诊断信息拿不到不影响主流程
                     }
-                    TT.log("[超多方块] " + inst.handle.id() + " @"
+                    // 周期性状态播报（约每 200 tick 一次）：走 debug，默认静默。
+                    // 一台没搭完的机器就能持续刷控制台，平时没必要看；
+                    // 排查结构问题时 -Dtangrantech.debug=true 打开。
+                    TT.debug("[超多方块] " + inst.handle.id() + " @"
                             + inst.core.getBlockX() + "," + inst.core.getBlockY() + "," + inst.core.getBlockZ()
                             + " 仍未成形: " + inst.correct.size() + "/" + inst.cellLocs.size()
                             + " 格就位（发光方块为缺失格）; 首处缺失: " + first);
@@ -627,6 +630,15 @@ public final class SuperBlocks implements Listener {
             clickedCore = inst != null;
         }
         if (inst == null) return;
+
+        // ── Shift+右键（核心）：循环切换投影朝向 → 关闭 → 再循环 ──
+        // 放在 ownsRightClick 之前：朝向和投影是引擎的能力，不该由各机器脚本各写一遍。
+        // 5 态循环：N → E → S → W → 关闭 → 回到 N
+        if (p.isSneaking() && clickedCore) {
+            e.setCancelled(true);
+            cycleProjectionState(b.getLocation(), p);
+            return;
+        }
 
         // 右键归机器自己管的（开凿者三台）：一律不碰事件。
         // 这里 cancel 会掐断 Slimefun 的 BlockUseHandler，机器脚本就再也收不到 onUse，
@@ -1056,6 +1068,119 @@ public final class SuperBlocks implements Listener {
     // ==================================================================
     // 对外交互 API（开凿者卫星等非 RSC 交互路径使用）
     // ==================================================================
+
+    /**
+     * 手动朝向 / 投影状态（核心方块数据 {@code TTManualDir}）。
+     *
+     * <p>值语义：</p>
+     * <ul>
+     *   <li>缺失 / 空 —— <b>自动</b>：跟随方块 facing，投影正常显示；</li>
+     *   <li>{@code "0"}~{@code "3"} —— 强制 NORTH / EAST / SOUTH / WEST，投影正常显示；</li>
+     *   <li>{@code "off"} —— <b>投影关闭</b>（结构与判定照常，只是不生成投影实体）。</li>
+     * </ul>
+     */
+    private static final String DATA_MANUAL_DIR = "TTManualDir";
+
+    /** 手动朝向的四个取值顺序（下标记与 {@code TTManualDir} 的 0~3 一致）。 */
+    private static final Dir[] MANUAL_DIRS = {Dir.NORTH, Dir.EAST, Dir.SOUTH, Dir.WEST};
+
+    /** 读原始值（读不到返回空串）。 */
+    private static String manualDirRaw(Location core) {
+        try {
+            String v = StorageCacheUtils.getData(core, DATA_MANUAL_DIR);
+            return v == null ? "" : v.trim();
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    /** 投影是否被玩家手动关掉了（{@code TTManualDir == "off"}）。 */
+    private static boolean manualProjectionOff(Location core) {
+        return "off".equals(manualDirRaw(core));
+    }
+
+    /**
+     * Shift+右键核心：5 态循环切换投影。
+     *
+     * <pre>
+     *   自动 / 关闭 ──▶ N ──▶ E ──▶ S ──▶ W ──▶ 关闭 ──▶ N ──▶ …
+     * </pre>
+     *
+     * <p>也就是「前四次切换投影方向，第五次关闭投影，然后回到第一个方向」，如此往复。</p>
+     *
+     * <p><b>为什么要 destroy 重建</b>：{@code Inst.dir} 是 {@code final}，投影实体、
+     * 逐格缓存 {@code correct}、层表 {@code layerYs} 全都是按建档时的方向算出来的。
+     * 换方向必须整份实例重建，否则会出现「投影按新方向画、判定按旧方向算」的错位。</p>
+     *
+     * <p>重建路径：{@code destroy()} 会把核心从 {@code FIRST_TICKS} 移除，
+     * 下一 tick {@code onMachineTick} 重新 {@code add} 成功 → {@code tryStart} 按新方向建档。</p>
+     */
+    private static void cycleProjectionState(Location core, Player p) {
+        Inst inst = CORE.get(core);
+        if (inst == null) return;
+        if (inst.formed) {
+            // 已成形不再需要投影（成形时本来就会 removeProjectiles），直接提示
+            tell(p, "§7结构已成形，投影不再显示。");
+            return;
+        }
+
+        String cur = manualDirRaw(core);
+        int next;
+        if (cur.isEmpty() || "off".equals(cur)) {
+            next = 0;                                   // 自动 / 关闭 → 第一个方向
+        } else {
+            int now;
+            try {
+                now = Integer.parseInt(cur);
+            } catch (Throwable t) {
+                now = -1;
+            }
+            next = (now < 0) ? 0 : now + 1;             // 下一个方向；3 → 4 表示「关闭」
+        }
+
+        String stored = (next >= MANUAL_DIRS.length) ? "off" : String.valueOf(next);
+        try {
+            StorageCacheUtils.setData(inst.core, DATA_MANUAL_DIR, stored);
+        } catch (Throwable ignored) {
+            tell(p, "§c保存朝向失败（方块数据不可写）。");
+            return;
+        }
+
+        // 方向 / 开关都变了 → 整份重建（Inst.dir 是 final，见方法注释）
+        destroy(inst);
+        SuperStructure.invalidateDir(core);
+
+        if ("off".equals(stored)) {
+            tell(p, "§7投影已关闭。§8（再 Shift+右键重新开启）");
+        } else {
+            Dir d = MANUAL_DIRS[next];
+            tell(p, "§a投影朝向已切换为 §f" + dirCn(d) + "§a（第 " + (next + 1) + "/4 个方向）");
+            // 立刻重建，免得等到下一 tick 才出现（Inst 自己就带 handle）
+            StructureHandle saved = inst.handle;
+            Location coreLoc = inst.core;
+            runSync(() -> {
+                if (!CORE.containsKey(coreLoc)) tryStart(saved, coreLoc);
+            });
+        }
+    }
+
+    /** 朝向的中文名（提示用）。 */
+    private static String dirCn(Dir d) {
+        return switch (d) {
+            case NORTH -> "北";
+            case EAST -> "东";
+            case SOUTH -> "南";
+            case WEST -> "西";
+        };
+    }
+
+    /** 单播提示（主线程直接发，异步时排到主线程）。 */
+    private static void tell(Player p, String msg) {
+        if (p == null) return;
+        runSync(() -> {
+            if (p.isOnline()) p.sendMessage(msg);
+        });
+    }
 
     /** 整机投影开关状态（写在核心方块数据上，重启保留）。 */
     private static boolean projectionOff(Inst inst) {

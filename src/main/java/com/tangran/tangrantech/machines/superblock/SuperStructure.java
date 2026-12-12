@@ -225,6 +225,21 @@ public final class SuperStructure {
     }
 
     private static SuperBlocks.Dir dirOfUncached(Location core, String fingerprint) {
+        // ⓪ 玩家手动指定的朝向（核心上 Shift+右键循环设定）——优先级最高。
+        //    设过就压过方块 facing，直到玩家循环回「自动」。
+        //    值语义见 SuperBlocks#cycleProjectionState："0"~"3" = N/E/S/W，"off" = 投影关闭。
+        try {
+            String manual = StorageCacheUtils.getData(core, "TTManualDir");
+            if (manual != null && !manual.isBlank() && !"off".equals(manual.trim())) {
+                int idx = Integer.parseInt(manual.trim());
+                SuperBlocks.Dir[] all = {SuperBlocks.Dir.NORTH, SuperBlocks.Dir.EAST,
+                        SuperBlocks.Dir.SOUTH, SuperBlocks.Dir.WEST};
+                if (idx >= 0 && idx < all.length) return all[idx];
+            }
+        } catch (Throwable ignored) {
+            // 读不到 / 不是数字：按自动处理
+        }
+
         // ① 方块自身的朝向
         try {
             org.bukkit.block.Block b = core.getBlock();

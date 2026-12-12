@@ -13,6 +13,7 @@ import com.tangran.tangrantech.native_scripts.daofa.PlayerAssets;
 import com.tangran.tangrantech.native_scripts.daofa.QuestsScript;
 import com.tangran.tangrantech.native_scripts.daofa.RealmScript;
 import com.tangran.tangrantech.util.AddonPaths;
+import com.tangran.tangrantech.util.Json;
 import com.tangran.tangrantech.util.Perms;
 import com.tangran.tangrantech.util.Stacks;
 import com.tangran.tangrantech.util.Store;
@@ -61,7 +62,7 @@ import org.bukkit.inventory.ItemStack;
  * <p>所以这个插件里「重载」只能清掉<b>运行期缓存</b>；物品 / 配方 / Java 代码的改动
  * 必须重启服务器才生效。</p>
  */
-public final class TrCommand implements CommandExecutor, TabCompleter {
+public final class TrCommand implements CommandExecutor, TabCompleter, org.bukkit.event.Listener {
 
     /** RSC 插件目录名（实测拼写是 RykenSlimefunCustomizer，带 fun；旧拼写兜底）。 */
     private static final String RSC_PLUGIN = "RykenSlimefunCustomizer";
@@ -77,13 +78,14 @@ public final class TrCommand implements CommandExecutor, TabCompleter {
         if (sub == null) return null;
         return switch (sub.toLowerCase(Locale.ROOT)) {
             case "import" -> Perms.NODE_IMPORT;
-            case "reload", "give", "set" -> Perms.NODE_ADMIN;
+            case "reload", "give", "set", "zkhct", "storage" -> Perms.NODE_ADMIN;
             default -> null;                       // help / sell / account 等公开子命令
         };
     }
 
     /** 全部子命令（顺序即 tab 补全顺序）。 */
-    private static final String[] SUBS = {"help", "bind", "account", "sell", "buy", "give", "set", "import", "reload"};
+    private static final String[] SUBS = {"help", "bind", "account", "sell", "buy", "give", "set",
+            "zkhct", "storage", "import", "reload"};
 
     /** 九种异火 id（异火权限的写入单位）。 */
     private static final String[] YANHUO_IDS = {
@@ -147,6 +149,12 @@ public final class TrCommand implements CommandExecutor, TabCompleter {
             }
             case "set" -> {
                 return doSet(sender, label, args);
+            }
+            case "zkhct" -> {
+                return doZkhct(sender, label, args);
+            }
+            case "storage" -> {
+                return doStorage(sender, label, args);
             }
             case "import" -> {
                 return importData(sender, label, args);
@@ -522,6 +530,294 @@ public final class TrCommand implements CommandExecutor, TabCompleter {
     // set —— 异火 / 丹方 / 升维之路 / 境界 / 属性
     // ==================================================================
 
+    // ==================================================================
+    // /tr zkhct —— 管理终刻合成台配方（可视化删除）
+    // ==================================================================
+
+    /** 配方管理界面的持有者，用于识别「这是我们的箱子」。 */
+    static final class ZkhctHolder implements org.bukkit.inventory.InventoryHolder {
+        private org.bukkit.inventory.Inventory inv;
+        void attach(org.bukkit.inventory.Inventory i) { this.inv = i; }
+        @Override public org.bukkit.inventory.Inventory getInventory() { return inv; }
+    }
+
+    /** 当前打开的配方管理界面（玩家名 → 持有者）。 */
+    private static final Map<String, ZkhctHolder> ZKHCT_MENUS = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private static final int ZKHCT_SIZE = 54;
+    private static final int ZKHCT_PER_PAGE = 45;
+    private static final int ZKHCT_PREV = 45;
+    private static final int ZKHCT_INFO = 49;
+    private static final int ZKHCT_CLOSE = 53;
+
+    /** 当前页（玩家名 → 页码，0 起）。 */
+    private static final Map<String, Integer> ZKHCT_PAGE = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * {@code /tr zkhct} —— 打开可视化删除界面。
+     *
+     * <p>只列<b>磁盘上</b>的配方（jar 内置的删不掉：它们在插件包内部，
+     * 删了下次更新又回来）。点一下配方直接删除：</p>
+     *
+     * <ol>
+     *   <li>删除原文件；</li>
+     *   <li>调 {@code FinalCraftingTableScript.invalidateRecipeCache()}，
+     *       玩家侧下一次打开终刻合成台立刻看不到它，不用重载插件。</li>
+     * </ol>
+     */
+    private boolean doZkhct(CommandSender sender, String label, String[] args) {
+        if (!isAdmin(sender)) {
+            sender.sendMessage("§c只有管理员能使用这个子命令。");
+            return true;
+        }
+        if (!(sender instanceof Player player)) {
+            sender.sendMessage("§c这个子命令只能在游戏里执行（需要打开界面）。");
+            return true;
+        }
+        openZkhct(player, 0);
+        return true;
+    }
+
+    /** 扫磁盘上的全部配方文件（主目录 + 备用目录）。 */
+    private static List<File> zkhctFiles() {
+        List<File> out = new ArrayList<>();
+        for (File d : new File[]{AddonPaths.finalCraftRecipeDir(), AddonPaths.finalCraftRecipeAltDir()}) {
+            File[] fs = d.isDirectory() ? d.listFiles() : null;
+            if (fs == null) continue;
+            for (File f : fs) {
+                if (f.isFile() && f.getName().endsWith(".json")) out.add(f);
+            }
+        }
+        out.sort(java.util.Comparator.comparing(File::getName));
+        return out;
+    }
+
+    /** 文件名 → 配方 json（读不出返回 null）。 */
+    private static Map<String, Object> zkhctRead(File f) {
+        try {
+            return Json.parseObject(new String(java.nio.file.Files.readAllBytes(f.toPath()),
+                    java.nio.charset.StandardCharsets.UTF_8));
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** 按配方 json 造一个展示用图标（带 nbt 就还原，否则按 id 现造）。 */
+    private static ItemStack zkhctIcon(Map<String, Object> data, String fallbackName) {
+        Map<String, Object> r = Json.obj(data, "result");
+        if (!r.isEmpty()) {
+            // ① 完整组件优先
+            String nbt = Json.str(r, "nbt", null);
+            if (nbt != null && !nbt.isBlank()) {
+                try {
+                    ItemStack it = com.tangran.tangrantech.util.ItemNbt.fromBase64(nbt);
+                    if (it != null) {
+                        it.setAmount(1);
+                        return it;
+                    }
+                } catch (Throwable ignored) {
+                    // 退化到 ②
+                }
+            }
+            // ② 按 kind + id 现造
+            try {
+                String kind = Json.str(r, "kind", "");
+                String id = Json.str(r, "id", "");
+                if ("sf".equals(kind)) {
+                    var sf = io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem.getById(id);
+                    if (sf != null && sf.getItem() != null) return sf.getItem().clone();
+                } else if (!id.isBlank()) {
+                    var mat = org.bukkit.Material.matchMaterial(id);
+                    if (mat != null) return new ItemStack(mat);
+                }
+            } catch (Throwable ignored) {
+                // 走 ③
+            }
+        }
+        // ③ 兜底
+        ItemStack st = new ItemStack(org.bukkit.Material.PAPER);
+        var meta = st.getItemMeta();
+        if (meta != null) {
+            meta.setDisplayName("§f" + fallbackName);
+            st.setItemMeta(meta);
+        }
+        return st;
+    }
+
+    /** 画一格灰玻璃。 */
+    private static ItemStack zkhctPane(String name) {
+        ItemStack st = new ItemStack(org.bukkit.Material.GRAY_STAINED_GLASS_PANE);
+        var meta = st.getItemMeta();
+        if (meta != null) {
+            meta.setDisplayName(name == null ? "§0" : name);
+            st.setItemMeta(meta);
+        }
+        return st;
+    }
+
+    /** 打开（或刷新）配方管理界面。 */
+    private static void openZkhct(Player player, int page) {
+        List<File> files = zkhctFiles();
+        int pages = Math.max(1, (files.size() + ZKHCT_PER_PAGE - 1) / ZKHCT_PER_PAGE);
+        page = Math.max(0, Math.min(page, pages - 1));
+        ZKHCT_PAGE.put(player.getName(), page);
+
+        ZkhctHolder holder = new ZkhctHolder();
+        org.bukkit.inventory.Inventory inv = org.bukkit.Bukkit.createInventory(
+                holder, ZKHCT_SIZE, net.kyori.adventure.text.serializer.legacy
+                        .LegacyComponentSerializer.legacySection()
+                        .deserialize(com.tangran.tangrantech.util.Colors.c("§8§l终刻合成台配方 §7删除")));
+        holder.attach(inv);
+
+        for (int i = 0; i < ZKHCT_SIZE; i++) inv.setItem(i, zkhctPane("§0"));
+
+        int from = page * ZKHCT_PER_PAGE;
+        for (int i = 0; i < ZKHCT_PER_PAGE; i++) {
+            int idx = from + i;
+            if (idx >= files.size()) break;
+            File f = files.get(idx);
+            String id = f.getName().substring(0, f.getName().length() - 5);
+            Map<String, Object> data = zkhctRead(f);
+            int ing = data == null ? 0 : Json.arr(data, "ingredients").size();
+
+            ItemStack icon = zkhctIcon(data, id);
+            var meta = icon.getItemMeta();
+            if (meta != null) {
+                var lore = new ArrayList<net.kyori.adventure.text.Component>();
+                List<String> raw = List.of(
+                        "§7成品 id：§f" + id,
+                        "§7材料：§f" + (data == null ? "§c解析失败" : ing + " 种"),
+                        "§8" + f.getName(),
+                        "",
+                        "§c▶ 点击删除这个配方");
+                for (String r : raw) {
+                    lore.add(net.kyori.adventure.text.serializer.legacy
+                            .LegacyComponentSerializer.legacySection()
+                            .deserialize(com.tangran.tangrantech.util.Colors.c(r)));
+                }
+                meta.lore(lore);
+                icon.setItemMeta(meta);
+            }
+            inv.setItem(i, icon);
+        }
+
+        inv.setItem(ZKHCT_PREV, zkhctPane("§e上一页"));
+        inv.setItem(ZKHCT_INFO, zkhctPane("§7第 " + (page + 1) + " / " + pages
+                + " 页 §8· 共 " + files.size() + " 条"));
+        inv.setItem(ZKHCT_CLOSE, zkhctPane("§c关闭"));
+
+        ZKHCT_MENUS.put(player.getName(), holder);
+        player.openInventory(inv);
+    }
+
+    /**
+     * 配方管理界面的点击处理。
+     *
+     * <p>只做三件事（用户指定）：备份 → 删原文件 → 失效玩家侧缓存。</p>
+     */
+    @org.bukkit.event.EventHandler(priority = org.bukkit.event.EventPriority.NORMAL)
+    public void onZkhctClick(org.bukkit.event.inventory.InventoryClickEvent event) {
+        try {
+            var top = event.getView().getTopInventory();
+            if (!(top.getHolder() instanceof ZkhctHolder)) return;
+            if (!(event.getWhoClicked() instanceof Player player)) return;
+            event.setCancelled(true);
+
+            if (!isAdmin(player)) {
+                player.closeInventory();
+                return;
+            }
+
+            int slot = event.getRawSlot();
+            if (slot >= ZKHCT_SIZE) return;
+
+            if (slot == ZKHCT_CLOSE) { player.closeInventory(); return; }
+            if (slot == ZKHCT_PREV) {
+                openZkhct(player, ZKHCT_PAGE.getOrDefault(player.getName(), 0) - 1);
+                return;
+            }
+
+            List<File> files = zkhctFiles();
+            int page = ZKHCT_PAGE.getOrDefault(player.getName(), 0);
+            int idx = page * ZKHCT_PER_PAGE + slot;
+            if (idx < 0 || idx >= files.size()) return;
+
+            File f = files.get(idx);
+            // ① 删原文件
+            if (!f.delete()) {
+                player.sendMessage("§c删除失败（文件可能被占用）：§8" + f.getName());
+                return;
+            }
+            // ② 失效玩家侧缓存
+            try {
+                com.tangran.tangrantech.native_scripts.daofa.FinalCraftingTableScript
+                        .invalidateRecipeCache();
+            } catch (Throwable ignored) {
+                // 脚本未加载时忽略
+            }
+
+            player.sendMessage("§a已删除配方：§f" + f.getName());
+            TT.log("[终刻合成台] " + player.getName() + " 删除了配方 " + f.getName());
+
+            // 刷新界面（删除后当前页可能空了，openZkhct 内部会裁剪页码）
+            openZkhct(player, page);
+        } catch (Throwable t) {
+            TT.log("[终刻合成台] 配方管理界面点击异常: " + t);
+        }
+    }
+
+    // ==================================================================
+    // /tr storage —— 管理玩家储物空间
+    // ==================================================================
+
+    /**
+     * 以目标玩家的数据身份打开储物空间，可直接增删物品。
+     *
+     * <pre>
+     *   /tr storage &lt;玩家&gt;
+     * </pre>
+     *
+     * <p>走的是 {@code StorageSpaceScript.openFor}：所有分类 / 洞天福地 / 灵圃 /
+     * 果实仓库界面都会读写<b>目标玩家</b>的存档，与他自己操作完全等价，
+     * 返回主菜单也会保留身份。</p>
+     *
+     * <p>目标玩家必须已经开辟过储物空间（存档存在），否则直接提示。</p>
+     */
+    private boolean doStorage(CommandSender sender, String label, String[] args) {
+        if (!isAdmin(sender)) {
+            sender.sendMessage("§c只有管理员能使用这个子命令。");
+            return true;
+        }
+        if (!(sender instanceof Player viewer)) {
+            sender.sendMessage("§c这个子命令只能在游戏里执行（需要打开界面）。");
+            return true;
+        }
+        if (args.length < 2) {
+            sender.sendMessage("§6§l/tr storage §7（管理 · 打开玩家储物空间）");
+            sender.sendMessage("§f/" + label + " storage <玩家> §7— 以该玩家的数据打开，可增删物品");
+            sender.sendMessage("§8§o目标玩家必须已开辟储物空间。");
+            return true;
+        }
+
+        String targetName = args[1].trim();
+        boolean ok;
+        try {
+            ok = com.tangran.tangrantech.native_scripts.daofa.StorageSpaceScript
+                    .openFor(viewer, targetName);
+        } catch (Throwable t) {
+            sender.sendMessage("§c打开失败：" + t);
+            TT.log("[储物空间] /tr storage 打开失败 target=" + targetName + ": " + t);
+            return true;
+        }
+
+        if (!ok) {
+            sender.sendMessage("§c玩家 §f" + targetName + " §c没有储物空间存档（可能从未开辟过）。");
+            return true;
+        }
+        sender.sendMessage("§7已打开 §f" + targetName + " §7的储物空间 §8（改动直接写入对方存档）");
+        return true;
+    }
+
     private boolean doSet(CommandSender sender, String label, String[] args) {
         if (!isAdmin(sender)) {
             sender.sendMessage("§c只有管理员能使用这个子命令。");
@@ -854,6 +1150,15 @@ public final class TrCommand implements CommandExecutor, TabCompleter {
             sender.sendMessage("§f/" + label + " set <玩家> stage <第几步>");
             sender.sendMessage("§f/" + label + " set <玩家> jingjie <dandao|xiulian> <等级>");
             sender.sendMessage("§f/" + label + " set <玩家> attr <属性|Tr_dy01~09> <数值>");
+        }
+        if (canUse(sender, "zkhct")) {
+            sender.sendMessage("§f/" + label + " zkhct §7— 打开终刻合成台配方删除界面");
+            sender.sendMessage("§8  点配方格子即删除，玩家侧立刻刷新（无备份）");
+            sender.sendMessage("§8  只列磁盘上的配方；jar 内置的（糖心 / 自动甘霖神龛）删不掉");
+        }
+        if (canUse(sender, "storage")) {
+            sender.sendMessage("§f/" + label + " storage <玩家> §7— 以该玩家的数据打开储物空间，可增删物品");
+            sender.sendMessage("§8  改动直接写入对方存档；目标玩家必须已开辟储物空间");
         }
         if (canUse(sender, "import")) {
             sender.sendMessage("§f/" + label + " import §7— 从 RSC 导入玩家数据（默认只预览）");

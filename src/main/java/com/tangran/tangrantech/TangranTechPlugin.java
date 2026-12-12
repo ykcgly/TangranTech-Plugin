@@ -68,6 +68,8 @@ public final class TangranTechPlugin extends JavaPlugin implements SlimefunAddon
             var handler = new com.tangran.tangrantech.command.TrCommand();
             cmd.setExecutor(handler);
             cmd.setTabCompleter(handler);
+            // /tr zkhct 的配方删除界面是箱子菜单，需要事件监听
+            Bukkit.getPluginManager().registerEvents(handler, this);
         } catch (Throwable t) {
             getLogger().warning("注册 /tr 指令失败: " + t);
         }

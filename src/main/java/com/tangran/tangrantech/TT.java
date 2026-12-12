@@ -39,6 +39,33 @@ public final class TT {
         if (plugin != null) plugin.getLogger().info(msg);
     }
 
+    /**
+     * 诊断日志开关，<b>默认关闭</b>。
+     *
+     * <p>有些日志是「周期性状态播报」而不是异常——比如超多方块每 200 tick 一次
+     * 「仍未成形: N/M 格就位」。这类信息排查结构问题时有用，但平时会把控制台刷满
+     * （一台没搭完的机器就能持续刷）。所以统一走这里，默认静默。</p>
+     *
+     * <p>开启方式：启动参数加 {@code -Dtangrantech.debug=true}，
+     * 或运行时调 {@link #setDebug(boolean)}。</p>
+     */
+    private static volatile boolean debugEnabled = Boolean.getBoolean("tangrantech.debug");
+
+    /** 诊断日志（默认静默，见 {@link #debugEnabled}）。 */
+    public static void debug(String msg) {
+        if (debugEnabled && plugin != null) plugin.getLogger().info("[DEBUG] " + msg);
+    }
+
+    /** 运行时开关诊断日志（控制台/管理指令可直接调）。 */
+    public static void setDebug(boolean on) {
+        debugEnabled = on;
+    }
+
+    /** 当前诊断日志是否开启。 */
+    public static boolean isDebug() {
+        return debugEnabled;
+    }
+
     /** 按 item_group 取组（大小写不敏感）。 */
     public static ItemGroup group(String id) {
         if (id == null) return null;

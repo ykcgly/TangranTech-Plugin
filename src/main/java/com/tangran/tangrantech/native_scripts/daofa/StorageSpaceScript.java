@@ -229,6 +229,13 @@ public final class StorageSpaceScript implements NativeLifecycleScript {
         /** 分类 / 灵圃 / 果实仓库界面使用。 */
         int page;
         Inventory inv;
+        /**
+         * 这个界面在操作<b>谁</b>的数据；{@code null} = 操作打开者自己的。
+         *
+         * <p>管理员用 {@code /tr storage <玩家>} 代开时设成目标玩家名，
+         * 之后所有 load/save 都走它，于是「看别人的」和「看自己的」共用同一套界面逻辑。</p>
+         */
+        String ownerName;
 
         MenuHolder(String type) {
             this.type = type;
@@ -793,14 +800,47 @@ public final class StorageSpaceScript implements NativeLifecycleScript {
     }
 
     private static void openMain(Player player) {
+        openMain(player, null);
+    }
+
+    /**
+     * 打开主界面。
+     *
+     * @param ownerName 操作谁的数据；{@code null} = 打开者自己（玩家正常入口）
+     */
+    private static void openMain(Player player, String ownerName) {
         MenuHolder holder = new MenuHolder(TYPE_MAIN);
+        holder.ownerName = ownerName;
         Inventory inv = buildMainMenu(holder);
         holder.inv = inv;
         openMenu(player, inv);
     }
 
+    /**
+     * 管理员入口：以 {@code targetName} 的数据身份打开储物空间，可正常增删物品。
+     *
+     * <p>所有分类 / 洞天福地 / 灵圃 / 果实仓库界面都会读写目标玩家的存档，
+     * 与目标玩家自己操作完全等价。权限校验由调用方（/tr storage）负责。</p>
+     *
+     * @return 目标玩家没有储物空间存档时返回 {@code false}
+     */
+    public static boolean openFor(Player viewer, String targetName) {
+        if (viewer == null || targetName == null || targetName.isBlank()) return false;
+        if (!AddonPaths.docExists(storageFile(targetName))) return false;
+        openMain(viewer, targetName);
+        return true;
+    }
+
+    /** 当前界面在操作谁的数据：代开时用 holder.ownerName，否则是自己。 */
+    private static String ownerOf(Player player, MenuHolder holder) {
+        return (holder != null && holder.ownerName != null) ? holder.ownerName : player.getName();
+    }
+
     private static void openCategory(Player player, String playerName, String cat, int page) {
         MenuHolder holder = new MenuHolder(TYPE_CAT);
+        // 必须带上数据主人：否则进分类界面后 ownerOf() 会回落成打开者自己，
+        // 出现「看到的是别人的、改的是自己的」这种错位。
+        holder.ownerName = playerName;
         holder.cat = cat;
         holder.page = page;
         Inventory inv = buildCategoryMenu(playerName, holder);
@@ -810,7 +850,17 @@ public final class StorageSpaceScript implements NativeLifecycleScript {
     }
 
     private static void openDongtian(Player player) {
+        openDongtian(player, null);
+    }
+
+    /**
+     * 洞天福地入口。
+     *
+     * @param ownerName 数据主人；{@code null} = 打开者自己
+     */
+    private static void openDongtian(Player player, String ownerName) {
         MenuHolder holder = new MenuHolder(TYPE_DONGTIAN);
+        holder.ownerName = ownerName;
         Inventory inv = buildDongtianMenu(holder);
         holder.inv = inv;
         openMenu(player, inv);
@@ -823,6 +873,7 @@ public final class StorageSpaceScript implements NativeLifecycleScript {
         // 这里的 save 负责把「fudi 子对象已建好」这件事固化下来（原脚本同样先 save 再 build）。
         save(playerName, data);
         MenuHolder holder = new MenuHolder(TYPE_FUDI);
+        holder.ownerName = playerName;
         Inventory inv = buildFudiMenu(playerName, holder);
         if (inv == null) return;
         holder.inv = inv;
@@ -831,6 +882,7 @@ public final class StorageSpaceScript implements NativeLifecycleScript {
 
     private static void openLingpu(Player player, String playerName, int page) {
         MenuHolder holder = new MenuHolder(TYPE_LINGPU);
+        holder.ownerName = playerName;
         holder.page = page;
         Inventory inv = buildLingpuMenu(playerName, holder);
         if (inv == null) return;
@@ -892,6 +944,7 @@ public final class StorageSpaceScript implements NativeLifecycleScript {
 
     private static void openFruitStorage(Player player, String playerName, int page) {
         MenuHolder holder = new MenuHolder(TYPE_FRUIT);
+        holder.ownerName = playerName;
         holder.page = page;
         Inventory inv = buildFruitMenu(playerName, holder);
         if (inv == null) return;
@@ -1195,7 +1248,7 @@ public final class StorageSpaceScript implements NativeLifecycleScript {
 
     private static void handleClick(InventoryClickEvent event, Inventory top, MenuHolder holder) {
         if (!(event.getWhoClicked() instanceof Player player)) return;
-        String playerName = player.getName();
+        String playerName = ownerOf(player, holder);
         int slot = event.getRawSlot();
         Inventory clicked = event.getClickedInventory();
 
@@ -1217,9 +1270,9 @@ public final class StorageSpaceScript implements NativeLifecycleScript {
         }
 
         switch (holder.type) {
-            case TYPE_MAIN -> handleMainClick(player, slot);
+            case TYPE_MAIN -> handleMainClick(player, holder, slot);
             case TYPE_CAT -> handleCategoryClick(player, event, top, holder, slot);
-            case TYPE_DONGTIAN -> handleDongtianClick(player, slot);
+            case TYPE_DONGTIAN -> handleDongtianClick(player, holder, slot);
             case TYPE_FUDI -> handleFudiClick(player, event, top, holder);
             case TYPE_LINGPU -> handleLingpuClick(player, event, top, holder, slot);
             case TYPE_FRUIT -> handleFruitClick(player, event, top, holder, slot);
@@ -1231,14 +1284,15 @@ public final class StorageSpaceScript implements NativeLifecycleScript {
 
     // ---- 主界面 ----
 
-    private static void handleMainClick(Player player, int slot) {
+    private static void handleMainClick(Player player, MenuHolder holder, int slot) {
+        String owner = ownerOf(player, holder);
         if (slot == FUDI_MAIN_SLOT) {
-            openDongtian(player);
+            openDongtian(player, holder.ownerName);
             return;
         }
         for (CatDef cat : CATEGORIES) {
             if (slot == cat.slot()) {
-                openCategory(player, player.getName(), cat.id(), 1);
+                openCategory(player, owner, cat.id(), 1);
                 return;
             }
         }
@@ -1248,7 +1302,7 @@ public final class StorageSpaceScript implements NativeLifecycleScript {
 
     private static void handleCategoryClick(Player player, InventoryClickEvent event,
                                             Inventory top, MenuHolder holder, int slot) {
-        String playerName = player.getName();
+        String playerName = ownerOf(player, holder);
         String cat = holder.cat;
         Map<String, Object> data = load(playerName);
         if (data == null) {
@@ -1257,7 +1311,7 @@ public final class StorageSpaceScript implements NativeLifecycleScript {
         }
 
         if (slot == BACK_SLOT) {
-            openMain(player);
+            openMain(player, holder.ownerName);
             return;
         }
         if (slot == CLOSE_SLOT) {
@@ -1266,7 +1320,7 @@ public final class StorageSpaceScript implements NativeLifecycleScript {
         }
         if (slot == NAV_PREV_SLOT) {
             if (holder.page > 1) openCategory(player, playerName, cat, holder.page - 1);
-            else openMain(player);
+            else openMain(player, holder.ownerName);
             return;
         }
         if (slot == NAV_NEXT_SLOT) {
@@ -1317,17 +1371,18 @@ public final class StorageSpaceScript implements NativeLifecycleScript {
 
     // ---- 洞天福地 ----
 
-    private static void handleDongtianClick(Player player, int slot) {
+    private static void handleDongtianClick(Player player, MenuHolder holder, int slot) {
+        String owner = ownerOf(player, holder);
         if (slot == FUDI_CATEGORY_SLOT) {
-            openFudi(player, player.getName());
+            openFudi(player, owner);
             return;
         }
         if (slot == LINGPU_BUTTON_SLOT) {
-            openLingpu(player, player.getName(), 0);
+            openLingpu(player, owner, 0);
             return;
         }
         if (slot == DONGTIAN_BACK_SLOT) {
-            openMain(player);
+            openMain(player, holder.ownerName);
         }
     }
 
@@ -1335,7 +1390,7 @@ public final class StorageSpaceScript implements NativeLifecycleScript {
 
     private static void handleFudiClick(Player player, InventoryClickEvent event,
                                         Inventory top, MenuHolder holder) {
-        String playerName = player.getName();
+        String playerName = ownerOf(player, holder);
         int slot = event.getRawSlot();
         Map<String, Object> data = load(playerName);
         if (data == null) {
@@ -1344,7 +1399,7 @@ public final class StorageSpaceScript implements NativeLifecycleScript {
         }
 
         if (slot == FUDI_BACK_SLOT) {
-            openDongtian(player);
+            openDongtian(player, holder.ownerName);
             return;
         }
 
@@ -1446,7 +1501,7 @@ public final class StorageSpaceScript implements NativeLifecycleScript {
 
     private static void handleLingpuClick(Player player, InventoryClickEvent event,
                                           Inventory top, MenuHolder holder, int slot) {
-        String playerName = player.getName();
+        String playerName = ownerOf(player, holder);
         // 先原地刷新一次进度（原脚本同样如此），再取档 —— 顺序反了的话，
         // 后面点击保存的会是刷新推进之前的旧倒计时，进度会被回拨。
         refreshLingpuMenu(top, playerName, holder.page);
@@ -1457,7 +1512,7 @@ public final class StorageSpaceScript implements NativeLifecycleScript {
         }
 
         if (slot == LINGPU_BACK_SLOT) {
-            openDongtian(player);
+            openDongtian(player, holder.ownerName);
             return;
         }
         if (slot == LINGPU_FRUIT_SLOT) {
@@ -1634,7 +1689,7 @@ public final class StorageSpaceScript implements NativeLifecycleScript {
 
     private static void handleFruitClick(Player player, InventoryClickEvent event,
                                          Inventory top, MenuHolder holder, int slot) {
-        String playerName = player.getName();
+        String playerName = ownerOf(player, holder);
         Map<String, Object> data = load(playerName);
         if (data == null) {
             player.sendMessage("§c尚未开辟储物空间！");
